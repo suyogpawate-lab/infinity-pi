@@ -1,0 +1,13 @@
+Physics is the study of matter, energy, motion, forces, space and time.
+Mathematics provides tools for describing patterns, relationships and structures.
+An object accelerates when its velocity changes over time.
+Newton's laws describe relationships between force, mass and acceleration.
+Energy can change from one form to another.
+Matter is composed of atoms, and atoms contain electrons, protons and neutrons.
+Chemical reactions rearrange atoms and form new substances.
+Organic chemistry studies carbon compounds and their properties.
+Computer programs process information according to instructions and algorithms.
+An algorithm is a sequence of operations designed to solve a problem.
+A scientific hypothesis can be tested using observations and experiments.
+Measurements should be compared with predictions to evaluate a hypothesis.
+A good explanation should distinguish evidence from assumptions.
