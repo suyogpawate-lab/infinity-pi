@@ -259,13 +259,15 @@ static void generate_reply(const char *prompt) {
     for(const unsigned char *p=(const unsigned char*)prompt;*p;p++) {
         step(*p,state,next); memcpy(state,next,sizeof state);
     }
+    int previous=(unsigned char)prompt[strlen(prompt)-1];
     for(int i=0;i<MAX_REPLY;i++) {
-        step(' ',state,next);
+        step(previous,state,next);
         get_logits(next,z);
         int c=sample_char(z,0.82f);
         if(c=='\n') break;
         putchar(c);
         memcpy(state,next,sizeof state);
+        previous=c;
     }
     putchar('\n');
 }
@@ -281,7 +283,7 @@ static void chat(const char *model) {
         size_t n=strlen(line);
         while(n && (line[n-1]=='\n' || line[n-1]=='\r')) line[--n]='\0';
         if(!n) continue;
-        if(snprintf(prompt,sizeof prompt,"User: %s | Assistant:",line)>=(int)sizeof prompt) {
+        if(snprintf(prompt,sizeof prompt,"User: %s | Assistant: ",line)>=(int)sizeof prompt) {
             fprintf(stderr,"Input too long; skipped.\n"); continue;
         }
         printf("Assistant: ");
