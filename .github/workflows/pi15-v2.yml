@@ -1,0 +1,30 @@
+name: PI15 v2 native smoke test
+
+on:
+  push:
+    branches: [pi15-language-v2]
+    paths:
+      - 'pi_full/native/pi15_v2.c'
+      - '.github/workflows/pi15-v2.yml'
+  pull_request:
+    paths:
+      - 'pi_full/native/pi15_v2.c'
+      - '.github/workflows/pi15-v2.yml'
+
+jobs:
+  build-and-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile
+        run: cc -O2 -std=c11 -Wall -Wextra -Werror pi_full/native/pi15_v2.c -lm -o pi15_v2
+      - name: Train, save, reload, evaluate, and generate
+        run: |
+          for i in $(seq 1 20); do
+            printf 'User: hello | Assistant: hello there.\n'
+          done > /tmp/pi15-smoke.txt
+          ./pi15_v2 stats
+          ./pi15_v2 train /tmp/pi15-smoke.txt 1 /tmp/pi15-smoke.bin
+          test -s /tmp/pi15-smoke.bin
+          ./pi15_v2 eval /tmp/pi15-smoke.txt /tmp/pi15-smoke.bin
+          printf 'hello\n' | ./pi15_v2 chat /tmp/pi15-smoke.bin
