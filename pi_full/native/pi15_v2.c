@@ -259,15 +259,13 @@ static void generate_reply(const char *prompt) {
     for(const unsigned char *p=(const unsigned char*)prompt;*p;p++) {
         step(*p,state,next); memcpy(state,next,sizeof state);
     }
-    int previous=(unsigned char)prompt[strlen(prompt)-1];
     for(int i=0;i<MAX_REPLY;i++) {
-        step(previous,state,next);
-        get_logits(next,z);
+        get_logits(state,z);
         int c=sample_char(z,0.82f);
         if(c=='\n') break;
         putchar(c);
+        step(c,state,next);
         memcpy(state,next,sizeof state);
-        previous=c;
     }
     putchar('\n');
 }
