@@ -1,0 +1,78 @@
+name: PI15 v2 — 3-epoch corpus training
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pi15-train-3epochs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout source and corpus
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y unzip
+
+      - name: Prepare the largest available corpus
+        run: |
+          set -euo pipefail
+          if [ -f corpus/english_science_training_corpus.zip ]; then
+            ZIP=corpus/english_science_training_corpus.zip
+          else
+            curl -fL --retry 3               https://raw.githubusercontent.com/suyogpawate-lab/infinity-pi/main/corpus/english_science_training_corpus.zip               -o /tmp/english_science_training_corpus.zip
+            ZIP=/tmp/english_science_training_corpus.zip
+          fi
+          mkdir -p /tmp/pi15-corpus
+          unzip -oq "$ZIP" -d /tmp/pi15-corpus
+          CORPUS="$(find /tmp/pi15-corpus -type f -name 'english_science_training_corpus.txt' -print -quit)"
+          test -n "$CORPUS"
+          echo "CORPUS=$CORPUS" >> "$GITHUB_ENV"
+          echo "Corpus bytes: $(wc -c < "$CORPUS")"
+          sha256sum "$CORPUS"
+
+      - name: Compile PI15 v2
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            pi_full/native/pi15_v2.c -lm -o /tmp/pi15_v2
+          /tmp/pi15_v2 stats
+
+      - name: Train for exactly three full epochs
+        run: |
+          set -euo pipefail
+          MODEL=/tmp/pi15_v2_trained.bin
+          if [ -f pi_full/native/pi15_v2.bin ]; then
+            cp pi_full/native/pi15_v2.bin "$MODEL"
+            echo "Starting from repository checkpoint."
+          else
+            echo "No checkpoint is stored in the repository; starting from PI-seeded initialization."
+          fi
+          for epoch in 1 2 3; do
+            echo "========== FULL CORPUS EPOCH $epoch / 3 =========="
+            /tmp/pi15_v2 train "$CORPUS" 1 "$MODEL"
+            test -s "$MODEL"
+            sha256sum "$MODEL"
+          done
+          echo "MODEL=$MODEL" >> "$GITHUB_ENV"
+
+      - name: Evaluate trained model
+        run: |
+          set -euo pipefail
+          /tmp/pi15_v2 eval "$CORPUS" "$MODEL"
+          printf 'Hello, how are you?\nWhat is a prime number?\n' | /tmp/pi15_v2 chat "$MODEL" | head -c 1200
+
+      - name: Publish trained checkpoint as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi15-v2-3-epoch-trained
+          path: /tmp/pi15_v2_trained.bin
+          if-no-files-found: error
+          retention-days: 30
