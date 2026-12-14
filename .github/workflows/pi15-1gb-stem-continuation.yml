@@ -1,6 +1,10 @@
 name: PI15 v2 — 1 GB STEM continuation
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/pi15-1gb-stem-continuation.yml'
   workflow_dispatch:
 
 permissions:
@@ -51,12 +55,11 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/pi15-data
           python - <<'PY'
-          import os, re
+          import os, re, zipfile
           import pyarrow.parquet as pq
 
           target = 1_000_000_000
           seed = "corpus/english_science_training_corpus.zip"
-          import zipfile
           with zipfile.ZipFile(seed) as z:
               names = [n for n in z.namelist() if n.endswith("english_science_training_corpus.txt")]
               if not names:
@@ -68,7 +71,6 @@ jobs:
                           break
                       out.write(block)
 
-          path = "/tmp/fineweb_edu_000.parquet"
           pattern = re.compile(
               r"\\b(mathematics?|algebra|geometry|trigonometry|calculus|statistics|probability|"
               r"theorem|equation|physics|chemistry|biology|science|scientific|engineering|"
@@ -79,10 +81,9 @@ jobs:
           )
           out_path = "/tmp/pi15-data/train.txt"
           used = os.path.getsize(out_path)
-          parquet = pq.ParquetFile(path)
+          parquet = pq.ParquetFile("/tmp/fineweb_edu_000.parquet")
 
           def append_pass(stem_only):
-              nonlocal_dummy = None
               global used
               with open(out_path, "ab") as out:
                   for batch in parquet.iter_batches(batch_size=256, columns=["text", "score"]):
@@ -95,15 +96,15 @@ jobs:
                               continue
                           if stem_only and not pattern.search(text):
                               continue
-                          raw = text.encode("utf-8", errors="ignore") + b"\n\n"
-                          out.write(raw[:target-used])
-                          used += min(len(raw), target-used)
+                          raw = text.encode("utf-8", errors="ignore") + b"\\n\\n"
+                          take = min(len(raw), target - used)
+                          out.write(raw[:take])
+                          used += take
 
           append_pass(True)
           if used < target:
               print(f"STEM-filtered material filled {used} bytes; topping up with other high-score English educational documents.")
               append_pass(False)
-
           if used != target:
               raise SystemExit(f"Could only build {used} bytes; required exactly {target}.")
           print(f"Final corpus bytes: {os.path.getsize(out_path)}")
@@ -137,15 +138,13 @@ jobs:
           set -euo pipefail
           head -c 5000000 "$CORPUS" > /tmp/pi15-data/eval_sample.txt
           /tmp/pi15_v2 eval /tmp/pi15-data/eval_sample.txt "$MODEL"
-          printf 'Hello.\nExplain photosynthesis.\nWhat is an equation?\n' | \
+          printf 'Hello.\\nExplain photosynthesis.\\nWhat is an equation?\\n' | \
             /tmp/pi15_v2 chat "$MODEL" | head -c 1200 || true
 
-      - name: Publish new checkpoint without replacing the previous one
+      - name: Publish the continued checkpoint as a separate artifact
         uses: actions/upload-artifact@v4
         with:
           name: pi15-v2-1gb-stem-continuation
-          path: |
-            /tmp/pi15_v2_1gb_continued.bin
-            /tmp/pi15-data/train.txt
+          path: /tmp/pi15_v2_1gb_continued.bin
           if-no-files-found: error
           retention-days: 30
