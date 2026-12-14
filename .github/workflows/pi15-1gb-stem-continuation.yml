@@ -1,0 +1,151 @@
+name: PI15 v2 — 1 GB STEM continuation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  continue-training:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout PI15 source
+        uses: actions/checkout@v4
+
+      - name: Install corpus extraction tools
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check pyarrow
+
+      - name: Retrieve the existing three-epoch checkpoint (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pi15-base
+          gh run download 49113433242 \
+            --repo "${GITHUB_REPOSITORY}" \
+            --name pi15-v2-3-epoch-trained \
+            --dir /tmp/pi15-base
+          BASE_MODEL="$(find /tmp/pi15-base -type f -name '*.bin' -print -quit)"
+          test -n "$BASE_MODEL"
+          test "$(wc -c < "$BASE_MODEL")" -ge 100000
+          cp "$BASE_MODEL" /tmp/pi15_v2_base_preserved.bin
+          sha256sum /tmp/pi15_v2_base_preserved.bin
+          echo "BASE_MODEL=/tmp/pi15_v2_base_preserved.bin" >> "$GITHUB_ENV"
+
+      - name: Download FineWeb-Edu source shard
+        run: |
+          set -euo pipefail
+          curl -fL --retry 5 --retry-all-errors \
+            "https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/resolve/87f09149ef4734204d70ed1d046ddc9ca3f2b8f9/sample/10BT/000_00000.parquet" \
+            -o /tmp/fineweb_edu_000.parquet
+          test "$(wc -c < /tmp/fineweb_edu_000.parquet)" -gt 1000000000
+          sha256sum /tmp/fineweb_edu_000.parquet
+
+      - name: Build exactly 1 GB English STEM-oriented corpus
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pi15-data
+          python - <<'PY'
+          import os, re
+          import pyarrow.parquet as pq
+
+          target = 1_000_000_000
+          seed = "corpus/english_science_training_corpus.zip"
+          import zipfile
+          with zipfile.ZipFile(seed) as z:
+              names = [n for n in z.namelist() if n.endswith("english_science_training_corpus.txt")]
+              if not names:
+                  raise SystemExit("Existing English/science corpus text was not found in the repository ZIP.")
+              with z.open(names[0]) as src, open("/tmp/pi15-data/train.txt", "wb") as out:
+                  while out.tell() < target:
+                      block = src.read(min(1024 * 1024, target - out.tell()))
+                      if not block:
+                          break
+                      out.write(block)
+
+          path = "/tmp/fineweb_edu_000.parquet"
+          pattern = re.compile(
+              r"\\b(mathematics?|algebra|geometry|trigonometry|calculus|statistics|probability|"
+              r"theorem|equation|physics|chemistry|biology|science|scientific|engineering|"
+              r"computer science|algorithm|programming|atom|molecule|quantum|thermodynamics|"
+              r"electricity|magnetism|optics|astronomy|genetics|photosynthesis|cell biology|"
+              r"neuroscience|geology|ecology|energy|force|motion|gravity|electromagnetism)\\b",
+              re.I,
+          )
+          out_path = "/tmp/pi15-data/train.txt"
+          used = os.path.getsize(out_path)
+          parquet = pq.ParquetFile(path)
+
+          def append_pass(stem_only):
+              nonlocal_dummy = None
+              global used
+              with open(out_path, "ab") as out:
+                  for batch in parquet.iter_batches(batch_size=256, columns=["text", "score"]):
+                      texts = batch.column("text").to_pylist()
+                      scores = batch.column("score").to_pylist()
+                      for text, score in zip(texts, scores):
+                          if used >= target:
+                              return
+                          if not text or (score is not None and score < 3.0):
+                              continue
+                          if stem_only and not pattern.search(text):
+                              continue
+                          raw = text.encode("utf-8", errors="ignore") + b"\n\n"
+                          out.write(raw[:target-used])
+                          used += min(len(raw), target-used)
+
+          append_pass(True)
+          if used < target:
+              print(f"STEM-filtered material filled {used} bytes; topping up with other high-score English educational documents.")
+              append_pass(False)
+
+          if used != target:
+              raise SystemExit(f"Could only build {used} bytes; required exactly {target}.")
+          print(f"Final corpus bytes: {os.path.getsize(out_path)}")
+          PY
+          sha256sum /tmp/pi15-data/train.txt
+          echo "CORPUS=/tmp/pi15-data/train.txt" >> "$GITHUB_ENV"
+
+      - name: Compile PI15 v2
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            pi_full/native/pi15_v2.c -lm -o /tmp/pi15_v2
+          /tmp/pi15_v2 stats
+
+      - name: Continue from the existing trained checkpoint for one full epoch
+        run: |
+          set -euo pipefail
+          MODEL=/tmp/pi15_v2_1gb_continued.bin
+          cp "$BASE_MODEL" "$MODEL"
+          echo "Base checkpoint SHA256:"
+          sha256sum "$BASE_MODEL"
+          echo "Training one full epoch on the 1,000,000,000-byte corpus."
+          /tmp/pi15_v2 train "$CORPUS" 1 "$MODEL"
+          test -s "$MODEL"
+          echo "Continued checkpoint SHA256:"
+          sha256sum "$MODEL"
+          echo "MODEL=$MODEL" >> "$GITHUB_ENV"
+
+      - name: Evaluate on a bounded sample
+        run: |
+          set -euo pipefail
+          head -c 5000000 "$CORPUS" > /tmp/pi15-data/eval_sample.txt
+          /tmp/pi15_v2 eval /tmp/pi15-data/eval_sample.txt "$MODEL"
+          printf 'Hello.\nExplain photosynthesis.\nWhat is an equation?\n' | \
+            /tmp/pi15_v2 chat "$MODEL" | head -c 1200 || true
+
+      - name: Publish new checkpoint without replacing the previous one
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi15-v2-1gb-stem-continuation
+          path: |
+            /tmp/pi15_v2_1gb_continued.bin
+            /tmp/pi15-data/train.txt
+          if-no-files-found: error
+          retention-days: 30
