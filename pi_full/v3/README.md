@@ -30,7 +30,7 @@ Put a digits-only π decimal file at a local path and run:
 ```bash
 python pi_full/v3/train_v3.py \
   --data pi_full/v3/data/communication.jsonl \
-  --out pi_full/v3/output/communication-pi \
+  --out pi_full/v3/output/communication \
   --epochs 1 --resume \
   --pi-digits-file pi_digits.txt --pi-ratio 0.10
 ```
