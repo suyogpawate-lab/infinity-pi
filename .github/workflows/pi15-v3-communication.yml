@@ -1,4 +1,5 @@
 name: PI15 v3 communication-first training
+run-name: PI15 v3 training — ${{ github.event_name }} #${{ github.run_number }}
 
 on:
   workflow_dispatch:
@@ -7,13 +8,14 @@ on:
         description: "Number of teacher examples to generate"
         required: true
         default: "500"
+        type: string
       epochs:
         description: "Student training epochs"
         required: true
         default: "3"
+        type: string
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "pi_full/v3/**"
       - ".github/workflows/pi15-v3-communication.yml"
@@ -21,44 +23,115 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pi15-v3-communication-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   train:
+    name: Validate API, generate data, train model
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      EXAMPLES: ${{ inputs.examples || '500' }}
+      EPOCHS: ${{ inputs.epochs || '3' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
           cache: pip
-      - name: Install training dependencies
-        run: python -m pip install -r pi_full/v3/requirements.txt
-      - name: Generate communication demonstrations
+          cache-dependency-path: pi_full/v3/requirements.txt
+
+      - name: Validate Groq credentials and select an available model
         env:
           TEACHER_API_KEY: ${{ secrets.TEACHER_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           TEACHER_BASE_URL: ${{ vars.TEACHER_BASE_URL }}
           TEACHER_MODEL: ${{ vars.TEACHER_MODEL }}
         run: |
+          python - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          key = os.environ.get("TEACHER_API_KEY") or os.environ.get("GROQ_API_KEY")
+          if not key:
+              sys.exit("ERROR: Missing TEACHER_API_KEY or GROQ_API_KEY repository secret.")
+
+          base = (os.environ.get("TEACHER_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
+          requested = (os.environ.get("TEACHER_MODEL") or "").strip()
+          req = urllib.request.Request(
+              base + "/models",
+              headers={"Authorization": "Bearer " + key, "Accept": "application/json"},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  payload = json.loads(response.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              if exc.code in (401, 403):
+                  sys.exit(f"ERROR: Groq rejected the configured API key (HTTP {exc.code}). Replace the GROQ_API_KEY secret with an active key; the key itself is never printed.")
+              sys.exit(f"ERROR: Groq model-access check failed (HTTP {exc.code}).")
+          except Exception as exc:
+              sys.exit("ERROR: Could not reach the Groq API for preflight validation: " + type(exc).__name__)
+
+          available = {item.get("id") for item in payload.get("data", []) if item.get("id")}
+          if requested:
+              if requested not in available:
+                  sys.exit("ERROR: TEACHER_MODEL is not available to this API key. Update the repository variable to a model listed by the Groq API.")
+              selected = requested
+          else:
+              preferred = [
+                  "openai/gpt-oss-120b",
+                  "llama-3.3-70b-versatile",
+                  "llama-4-scout-17b-16e-instruct",
+                  "openai/gpt-oss-20b",
+              ]
+              selected = next((name for name in preferred if name in available), None)
+              if not selected:
+                  sys.exit("ERROR: No supported teacher model was found in the models available to this Groq key. Set TEACHER_MODEL to an available model.")
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write("TEACHER_BASE_URL=" + base + "\\n")
+              env.write("TEACHER_MODEL=" + selected + "\\n")
+          print("Groq authentication: OK")
+          print("Teacher model access: OK (" + selected + ")")
+          PY
+
+      - name: Install training dependencies
+        run: python -m pip install --upgrade pip && python -m pip install -r pi_full/v3/requirements.txt
+
+      - name: Generate communication demonstrations
+        env:
+          TEACHER_API_KEY: ${{ secrets.TEACHER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
           python pi_full/v3/teacher_dataset.py \
-            --count "${{ inputs.examples || '500' }}" \
+            --count "$EXAMPLES" \
             --out pi_full/v3/data/communication.jsonl
+
       - name: Train π-seeded Transformer student
         run: |
           python pi_full/v3/train_v3.py \
             --data pi_full/v3/data/communication.jsonl \
             --out output/pi15-v3-communication \
-            --epochs "${{ inputs.epochs || '3' }}" \
+            --epochs "$EPOCHS" \
             --seq-len 512 --batch 4 --grad-accum 8
-      - name: Package model and metrics
+
+      - name: Verify model output and package
         run: |
+          test -s output/pi15-v3-communication/model/config.json
+          test -s output/pi15-v3-communication/metrics.json
           tar -czf pi15-v3-communication.tar.gz output/pi15-v3-communication
           sha256sum pi15-v3-communication.tar.gz > pi15-v3-communication.tar.gz.sha256
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload trained model
+        uses: actions/upload-artifact@v4
         with:
           name: pi15-v3-communication
           path: |
             pi15-v3-communication.tar.gz
             pi15-v3-communication.tar.gz.sha256
             output/pi15-v3-communication/metrics.json
+          if-no-files-found: error
           retention-days: 30
