@@ -37,6 +37,37 @@ python pi_full/v3/train_v3.py \
 
 For a first run use a fresh output directory and omit `--resume`. Resume is for a model already saved in that output directory. The π text is a secondary next-token objective, not a source of semantic knowledge.
 
+
+## Persistent chat memory and effective long context
+
+Run the trained model interactively:
+
+```bash
+python pi_full/v3/chat_v3.py --model output/pi15-v3-communication/model
+```
+
+The chat runtime stores every user/assistant turn in a local SQLite database at
+`~/.pi15-v3/memory.sqlite3` by default. It survives process restarts and new
+sessions. A new session can retrieve relevant messages from older sessions,
+alongside explicitly saved facts. Useful commands inside chat:
+
+- `:remember <fact>` — save a durable fact or preference.
+- `:memories` — list explicit saved facts.
+- `:forget <id>` — delete one explicit saved fact.
+- `:new` — start a fresh chat while retaining long-term memory.
+- `:quit` — exit; messages are saved as they are exchanged.
+
+Use `--db /path/to/memory.sqlite3` to choose another database location. Back up
+that file to preserve the conversation history and saved facts. The database
+stays on the machine running the chat; it is not uploaded by this runtime.
+
+**Context-window distinction:** the Transformer still has a 512-token active
+attention window by default. The SQLite store can retain far more than one
+million tokens of history on disk, and retrieves relevant excerpts into each
+prompt. This is persistent, retrieval-augmented context—not one million tokens
+of simultaneous attention. Retrieval quality depends on the wording and the
+stored content; it cannot guarantee recall of every past detail.
+
 ## Limits and scaling
 
 The default student is a small research model, not a ChatGPT replacement. A few hundred examples are only a pipeline smoke test; meaningful language capability requires a much larger, diverse, reviewed, legally usable dataset, substantially more compute, and rigorous held-out evaluation. An 8-TB corpus should not be downloaded into a single GitHub Actions runner. Build and validate the pipeline on small shards, then stream licensed shards from durable storage with checkpoints.
@@ -45,5 +76,6 @@ The default student is a small research model, not a ChatGPT replacement. A few 
 
 - `teacher_dataset.py`: incremental teacher-data generation.
 - `train_v3.py`: tokenizer, Transformer initialization, SFT and optional π/replay mixture.
+- `chat_v3.py`: interactive generation with persistent SQLite history and cross-session retrieval.
 - `requirements.txt`: training dependencies.
 - `.github/workflows/pi15-v3-communication.yml`: cloud workflow (requires a repository secret named `TEACHER_API_KEY` or `GROQ_API_KEY`).
