@@ -94,3 +94,5 @@ Configure `GROQ_API_KEY` (or `TEACHER_API_KEY`) as a GitHub Actions secret.
 ### API preflight
 
 The training workflow validates access with a minimal `POST /chat/completions` request using the configured teacher model. It does not rely on `GET /models`, because model-list access alone is not the same as generation access.
+
+The default teacher model is `openai/gpt-oss-120b`, which is currently listed by Groq as a supported production model. Override it with the `TEACHER_MODEL` repository variable if needed.
