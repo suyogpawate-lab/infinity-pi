@@ -89,3 +89,8 @@ available to that key; otherwise the workflow selects a supported available
 model. The workflow then generates the requested examples, trains the student,
 checks that the model and metrics exist, and uploads a compressed model artifact.
 Configure `GROQ_API_KEY` (or `TEACHER_API_KEY`) as a GitHub Actions secret.
+
+
+### API preflight
+
+The training workflow validates access with a minimal `POST /chat/completions` request using the configured teacher model. It does not rely on `GET /models`, because model-list access alone is not the same as generation access.
