@@ -1,5 +1,5 @@
 name: Infinity-Pi Qwen teacher distillation
-on:
+"on":
   push:
     branches: [qwen-distilled-2m]
     paths:
