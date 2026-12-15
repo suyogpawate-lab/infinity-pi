@@ -68,7 +68,9 @@ def main():
         ]
         for attempt in range(5):
             try:
-                raw=call_teacher(base,key,model,messages,args.temperature)
+                raw=call_teacher(base,key,model,messages,args.temperature).strip()
+                if raw.startswith("```"):
+                    raw=raw.split("\n",1)[-1].rsplit("```",1)[0].strip()
                 pair=json.loads(raw)
                 user=pair["user"].strip()
                 answer=pair["assistant"].strip()
