@@ -86,7 +86,7 @@ def retrieve(db, query, session_id, limit=5):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="output/pi15-v3-communication/model")
-    ap.add_argument("--db", default="pi15_v3_memory.sqlite3")
+    ap.add_argument("--db", default=str(Path.home() / ".pi15-v3" / "memory.sqlite3"))
     ap.add_argument("--session", default=None, help="Reuse an existing session ID")
     ap.add_argument("--max-new-tokens", type=int, default=160)
     ap.add_argument("--memory-results", type=int, default=5)
