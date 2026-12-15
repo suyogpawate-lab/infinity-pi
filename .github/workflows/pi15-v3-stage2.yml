@@ -1,70 +1,15 @@
-name: PI15 v3 high-quality conversation stage
-run-name: PI15 v3 stage 2 — Smol-SmolTalk
+name: PI15 v3 pretrained Stage 2 (retired)
 on:
   workflow_run:
-    workflows: ["PI15 v3 communication-first training"]
+    workflows: ["PI15 v3 communication-first training (retired)"]
     types: [completed]
     branches: [main]
 permissions:
   actions: read
   contents: read
-concurrency:
-  group: pi15-v3-stage2
-  cancel-in-progress: false
 jobs:
-  stage2:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+  retired:
+    if: false
     runs-on: ubuntu-latest
-    timeout-minutes: 360
     steps:
-      - name: Checkout training script
-        uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: pi_full/v3/requirements.txt
-      - name: Download first-stage adapter
-        uses: actions/download-artifact@v4
-        with:
-          name: pi15-v3-instruct-adapter
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          path: stage1
-      - name: Install training dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r pi_full/v3/requirements.txt
-      - name: Extract first-stage adapter
-        run: |
-          mkdir -p output/pi15-v3-instruct
-          tar -xzf stage1/pi15-v3-instruct-adapter.tar.gz -C output/pi15-v3-instruct
-          test -s output/pi15-v3-instruct/adapter/adapter_config.json
-          test -s output/pi15-v3-instruct/base_model.json
-      - name: Continue training on high-quality conversations
-        run: |
-          python .github/scripts/pi15_stage2.py \
-            --adapter output/pi15-v3-instruct/adapter \
-            --out output/pi15-v3-stage2 \
-            --dataset HuggingFaceTB/smol-smoltalk \
-            --max-train 20000 --max-eval 1500 \
-            --epochs 2 --seq-len 512 --batch 2 --grad-accum 8
-      - name: Package and verify stage-two adapter
-        run: |
-          test -s output/pi15-v3-stage2/adapter/adapter_config.json
-          test -s output/pi15-v3-stage2/metrics.json
-          tar -czf pi15-v3-stage2-adapter.tar.gz -C output/pi15-v3-stage2 adapter metrics.json training.json
-          sha256sum pi15-v3-stage2-adapter.tar.gz > pi15-v3-stage2-adapter.tar.gz.sha256
-      - name: Upload improved PI15 adapter
-        uses: actions/upload-artifact@v4
-        with:
-          name: pi15-v3-stage2-high-quality
-          path: |
-            pi15-v3-stage2-adapter.tar.gz
-            pi15-v3-stage2-adapter.tar.gz.sha256
-            output/pi15-v3-stage2/metrics.json
-            output/pi15-v3-stage2/training.json
-          if-no-files-found: error
-          retention-days: 30
+      - run: echo "The pretrained/SmolLM2 stage is retired. PI15 is trained from scratch by the native C workflow."
