@@ -79,3 +79,13 @@ The default student is a small research model, not a ChatGPT replacement. A few 
 - `chat_v3.py`: interactive generation with persistent SQLite history and cross-session retrieval.
 - `requirements.txt`: training dependencies.
 - `.github/workflows/pi15-v3-communication.yml`: cloud workflow (requires a repository secret named `TEACHER_API_KEY` or `GROQ_API_KEY`).
+
+## GitHub Actions training
+
+The `.github/workflows/pi15-v3-communication.yml` workflow validates the configured
+Groq API key against the provider's model endpoint before installing training
+dependencies or generating examples. If `TEACHER_MODEL` is set, it must be
+available to that key; otherwise the workflow selects a supported available
+model. The workflow then generates the requested examples, trains the student,
+checks that the model and metrics exist, and uploads a compressed model artifact.
+Configure `GROQ_API_KEY` (or `TEACHER_API_KEY`) as a GitHub Actions secret.
