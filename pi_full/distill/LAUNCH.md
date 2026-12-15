@@ -1,0 +1,1 @@
+Training pipeline launch marker. The training workflow uses Qwen3.5 only to generate teacher demonstrations, then trains and saves a separate 1.8M-parameter byte-level Infinity-Pi student. Original PI15 checkpoints are preserved.
