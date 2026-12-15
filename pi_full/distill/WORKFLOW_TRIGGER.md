@@ -1,0 +1,1 @@
+Workflow trigger after YAML compatibility correction.
