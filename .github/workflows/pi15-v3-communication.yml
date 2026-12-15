@@ -153,7 +153,7 @@ jobs:
         run: |
           test -s output/pi15-v3-instruct/adapter/adapter_config.json
           test -s output/pi15-v3-instruct/metrics.json
-          tar -czf pi15-v3-instruct-adapter.tar.gz output/pi15-v3-instruct
+          tar -czf pi15-v3-instruct-adapter.tar.gz -C output/pi15-v3-instruct adapter metrics.json base_model.json
           sha256sum pi15-v3-instruct-adapter.tar.gz > pi15-v3-instruct-adapter.tar.gz.sha256
 
       - name: Upload trained model
