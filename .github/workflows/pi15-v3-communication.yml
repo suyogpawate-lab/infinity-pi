@@ -1,14 +1,8 @@
 name: PI15 v3 communication-first training
-run-name: PI15 v3 training — ${{ github.event_name }} #${{ github.run_number }}
-
+run-name: PI15 v3 offline ChatGPT curriculum training
 on:
   workflow_dispatch:
     inputs:
-      examples:
-        description: "Number of teacher examples to generate"
-        required: true
-        default: "500"
-        type: string
       epochs:
         description: "Student training epochs"
         required: true
@@ -18,6 +12,9 @@ on:
     branches: [main]
     paths:
       - "pi_full/v3/**"
+      - ".github/scripts/pi15_chatgpt_dataset.py"
+      - ".github/scripts/pi15_teacher_fallback.py"
+      - ".github/workflows/pi15-v3-communication.yml"
 
 permissions:
   contents: read
@@ -28,11 +25,10 @@ concurrency:
 
 jobs:
   train:
-    name: Validate API, generate data, train model
+    name: Build offline curriculum and train PI15
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
-      EXAMPLES: ${{ inputs.examples || '500' }}
       EPOCHS: ${{ inputs.epochs || '3' }}
     steps:
       - name: Checkout source
@@ -45,119 +41,26 @@ jobs:
           cache: pip
           cache-dependency-path: pi_full/v3/requirements.txt
 
-      - name: Validate Gemini access and select an available model
-        id: gemini_preflight
-        continue-on-error: true
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+      - name: Install training dependencies
         run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r pi_full/v3/requirements.txt
+
+      - name: Build ChatGPT-authored curriculum
+        run: |
+          python .github/scripts/pi15_chatgpt_dataset.py \
+            --out pi_full/v3/data/communication.jsonl
           python - <<'PY'
-          import json, os, sys, urllib.error, urllib.request
-
-          key = os.environ.get("GEMINI_API_KEY")
-          if not key:
-              sys.exit("ERROR: Missing GEMINI_API_KEY repository secret.")
-
-          base = "https://generativelanguage.googleapis.com/v1beta"
-          headers = {"x-goog-api-key": key, "Accept": "application/json"}
-          req = urllib.request.Request(base + "/models", headers=headers)
-          try:
-              with urllib.request.urlopen(req, timeout=30) as response:
-                  payload = json.loads(response.read().decode("utf-8"))
-          except urllib.error.HTTPError as exc:
-              detail = exc.read(2048).decode("utf-8", "replace")
-              try:
-                  detail = json.loads(detail).get("error", {}).get("message", "No API error message returned")
-              except Exception:
-                  detail = "No readable API error message returned"
-              sys.exit(f"ERROR: Gemini model-list request failed (HTTP {exc.code}): " + " ".join(str(detail).split())[:350])
-          except Exception as exc:
-              sys.exit("ERROR: Could not reach Gemini API: " + type(exc).__name__)
-
-          available = {}
-          for item in payload.get("models", []):
-              name = item.get("name", "").removeprefix("models/")
-              methods = item.get("supportedGenerationMethods", [])
-              if name and "generateContent" in methods:
-                  available[name] = item
-
-          requested = (os.environ.get("GEMINI_MODEL") or "").strip().removeprefix("models/")
-          if requested:
-              if requested not in available:
-                  sys.exit("ERROR: GEMINI_MODEL is not available for generateContent with this key. Check the model ID in the Google AI Studio model list.")
-              model = requested
-          else:
-              preferred = ["gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3-flash", "gemini-2.5-flash"]
-              model = next((name for name in preferred if name in available), None)
-              if not model:
-                  stable_flash = sorted(
-                      name for name in available
-                      if "flash" in name.lower()
-                      and not any(tag in name.lower() for tag in ("preview", "experimental", "embedding", "image", "tts", "live"))
-                  )
-                  model = stable_flash[-1] if stable_flash else None
-              if not model:
-                  sys.exit("ERROR: No supported stable Gemini Flash model with generateContent was found for this key. Set the GEMINI_MODEL repository variable to an available model ID.")
-
-          test_body = json.dumps({
-              "contents": [{"role": "user", "parts": [{"text": "Reply with OK."}]}],
-              "generationConfig": {"maxOutputTokens": 4, "temperature": 0}
-          }).encode("utf-8")
-          test_req = urllib.request.Request(
-              base + "/models/" + model + ":generateContent",
-              data=test_body,
-              headers={"x-goog-api-key": key, "Content-Type": "application/json"},
-              method="POST"
-          )
-          try:
-              with urllib.request.urlopen(test_req, timeout=45) as response:
-                  generated = json.loads(response.read().decode("utf-8"))
-          except urllib.error.HTTPError as exc:
-              detail = exc.read(2048).decode("utf-8", "replace")
-              try:
-                  detail = json.loads(detail).get("error", {}).get("message", "No API error message returned")
-              except Exception:
-                  detail = "No readable API error message returned"
-              sys.exit(f"ERROR: Gemini generateContent test failed (HTTP {exc.code}): " + " ".join(str(detail).split())[:350])
-          except Exception as exc:
-              sys.exit("ERROR: Gemini generation test failed: " + type(exc).__name__)
-
-          if not generated.get("candidates"):
-              sys.exit("ERROR: Gemini accepted the request but returned no candidate.")
-          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-              env.write("GEMINI_MODEL=" + model + "\n")
-          print("Gemini API authentication and generation: OK")
-          print("Teacher model selected: " + model)
+          import json
+          from pathlib import Path
+          p = Path("pi_full/v3/data/communication.jsonl")
+          rows = [json.loads(line) for line in p.open(encoding="utf-8")]
+          assert len(rows) >= 150, f"Dataset unexpectedly small: {len(rows)}"
+          assert all(len(row.get("messages", [])) >= 2 for row in rows)
+          print(f"Validated {len(rows)} training conversations.")
           PY
 
-      - name: Record Gemini preflight failure for offline fallback
-        if: steps.gemini_preflight.outcome == 'failure'
-        run: echo "Gemini preflight failed; offline teacher fallback will be used."
-
-      - name: Install training dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -r pi_full/v3/requirements.txt
-
-      - name: Generate communication demonstrations with Gemini
-        id: generate_data
-        continue-on-error: true
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          python pi_full/v3/teacher_dataset.py \
-            --count "$EXAMPLES" \
-            --out pi_full/v3/data/communication.jsonl
-
-      - name: Use offline ChatGPT-authored teacher dataset if Gemini fails
-        id: local_teacher
-        if: steps.generate_data.outcome == 'failure'
-        run: |
-          echo "Gemini generation failed; switching to the curated offline teacher dataset."
-          python .github/scripts/pi15_teacher_fallback.py \
-            --out pi_full/v3/data/communication.jsonl
-
       - name: Fine-tune pretrained instruction model with LoRA
-        if: steps.generate_data.outcome == 'success' || steps.local_teacher.outcome == 'success'
         run: |
           python pi_full/v3/train_v3.py \
             --data pi_full/v3/data/communication.jsonl \
