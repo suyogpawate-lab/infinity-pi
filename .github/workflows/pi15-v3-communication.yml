@@ -11,6 +11,12 @@ on:
         description: "Student training epochs"
         required: true
         default: "3"
+  push:
+    branches:
+      - main
+    paths:
+      - "pi_full/v3/**"
+      - ".github/workflows/pi15-v3-communication.yml"
 
 permissions:
   contents: read
@@ -35,14 +41,14 @@ jobs:
           TEACHER_MODEL: ${{ vars.TEACHER_MODEL }}
         run: |
           python pi_full/v3/teacher_dataset.py \
-            --count "${{ inputs.examples }}" \
+            --count "${{ inputs.examples || '500' }}" \
             --out pi_full/v3/data/communication.jsonl
       - name: Train π-seeded Transformer student
         run: |
           python pi_full/v3/train_v3.py \
             --data pi_full/v3/data/communication.jsonl \
             --out output/pi15-v3-communication \
-            --epochs "${{ inputs.epochs }}" \
+            --epochs "${{ inputs.epochs || '3' }}" \
             --seq-len 512 --batch 4 --grad-accum 8
       - name: Package model and metrics
         run: |
