@@ -45,59 +45,87 @@ jobs:
           cache: pip
           cache-dependency-path: pi_full/v3/requirements.txt
 
-      - name: Validate Groq chat access and select the teacher model
+      - name: Validate Gemini access and select an available model
         env:
-          TEACHER_API_KEY: ${{ secrets.TEACHER_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          TEACHER_BASE_URL: ${{ vars.TEACHER_BASE_URL }}
-          TEACHER_MODEL: ${{ vars.TEACHER_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
         run: |
           python - <<'PY'
           import json, os, sys, urllib.error, urllib.request
 
-          key = os.environ.get("TEACHER_API_KEY") or os.environ.get("GROQ_API_KEY")
+          key = os.environ.get("GEMINI_API_KEY")
           if not key:
-              sys.exit("ERROR: Missing TEACHER_API_KEY or GROQ_API_KEY repository secret.")
+              sys.exit("ERROR: Missing GEMINI_API_KEY repository secret.")
 
-          base = (os.environ.get("TEACHER_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
-          model = (os.environ.get("TEACHER_MODEL") or "openai/gpt-oss-120b").strip()
-          body = json.dumps({
-              "model": model,
-              "messages": [{"role": "user", "content": "Reply with OK."}],
-              "max_tokens": 4,
-              "temperature": 0
-          }).encode("utf-8")
-          req = urllib.request.Request(
-              base + "/chat/completions",
-              data=body,
-              headers={
-                  "Authorization": "Bearer " + key,
-                  "Content-Type": "application/json",
-                  "Accept": "application/json"
-              },
-              method="POST"
-          )
+          base = "https://generativelanguage.googleapis.com/v1beta"
+          headers = {"x-goog-api-key": key, "Accept": "application/json"}
+          req = urllib.request.Request(base + "/models", headers=headers)
           try:
-              with urllib.request.urlopen(req, timeout=45) as response:
+              with urllib.request.urlopen(req, timeout=30) as response:
                   payload = json.loads(response.read().decode("utf-8"))
           except urllib.error.HTTPError as exc:
               detail = exc.read(2048).decode("utf-8", "replace")
               try:
-                  parsed = json.loads(detail)
-                  detail = str(parsed.get("error", {}).get("message", parsed.get("message", "No API error message returned")))
+                  detail = json.loads(detail).get("error", {}).get("message", "No API error message returned")
               except Exception:
                   detail = "No readable API error message returned"
-              detail = " ".join(detail.split())[:400]
-              sys.exit(f"ERROR: Groq chat-completions preflight was denied (HTTP {exc.code}): {detail}")
+              sys.exit(f"ERROR: Gemini model-list request failed (HTTP {exc.code}): " + " ".join(str(detail).split())[:350])
           except Exception as exc:
-              sys.exit("ERROR: Could not reach Groq chat-completions endpoint: " + type(exc).__name__)
+              sys.exit("ERROR: Could not reach Gemini API: " + type(exc).__name__)
 
-          if not payload.get("choices"):
-              sys.exit("ERROR: Groq responded, but the chat-completions response contained no choices.")
+          available = {}
+          for item in payload.get("models", []):
+              name = item.get("name", "").removeprefix("models/")
+              methods = item.get("supportedGenerationMethods", [])
+              if name and "generateContent" in methods:
+                  available[name] = item
+
+          requested = (os.environ.get("GEMINI_MODEL") or "").strip().removeprefix("models/")
+          if requested:
+              if requested not in available:
+                  sys.exit("ERROR: GEMINI_MODEL is not available for generateContent with this key. Check the model ID in the Google AI Studio model list.")
+              model = requested
+          else:
+              preferred = ["gemini-3.5-flash", "gemini-3.1-flash-lite", "gemini-3-flash", "gemini-2.5-flash"]
+              model = next((name for name in preferred if name in available), None)
+              if not model:
+                  stable_flash = sorted(
+                      name for name in available
+                      if "flash" in name.lower()
+                      and not any(tag in name.lower() for tag in ("preview", "experimental", "embedding", "image", "tts", "live"))
+                  )
+                  model = stable_flash[-1] if stable_flash else None
+              if not model:
+                  sys.exit("ERROR: No supported stable Gemini Flash model with generateContent was found for this key. Set the GEMINI_MODEL repository variable to an available model ID.")
+
+          test_body = json.dumps({
+              "contents": [{"role": "user", "parts": [{"text": "Reply with OK."}]}],
+              "generationConfig": {"maxOutputTokens": 4, "temperature": 0}
+          }).encode("utf-8")
+          test_req = urllib.request.Request(
+              base + "/models/" + model + ":generateContent",
+              data=test_body,
+              headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+              method="POST"
+          )
+          try:
+              with urllib.request.urlopen(test_req, timeout=45) as response:
+                  generated = json.loads(response.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              detail = exc.read(2048).decode("utf-8", "replace")
+              try:
+                  detail = json.loads(detail).get("error", {}).get("message", "No API error message returned")
+              except Exception:
+                  detail = "No readable API error message returned"
+              sys.exit(f"ERROR: Gemini generateContent test failed (HTTP {exc.code}): " + " ".join(str(detail).split())[:350])
+          except Exception as exc:
+              sys.exit("ERROR: Gemini generation test failed: " + type(exc).__name__)
+
+          if not generated.get("candidates"):
+              sys.exit("ERROR: Gemini accepted the request but returned no candidate.")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-              env.write("TEACHER_BASE_URL=" + base + "\\n")
-              env.write("TEACHER_MODEL=" + model + "\\n")
-          print("Groq chat-completions access: OK")
+              env.write("GEMINI_MODEL=" + model + "\n")
+          print("Gemini API authentication and generation: OK")
           print("Teacher model selected: " + model)
           PY
 
