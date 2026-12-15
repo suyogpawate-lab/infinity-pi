@@ -16,12 +16,12 @@ Python 3.10+ is recommended. For a CUDA training machine:
 
 ```bash
 python -m pip install -r pi_full/v3/requirements.txt
-export TEACHER_API_KEY="your-provider-key"
+export GEMINI_API_KEY="your-gemini-api-key"
 python pi_full/v3/teacher_dataset.py --count 500 --out pi_full/v3/data/communication.jsonl
 python pi_full/v3/train_v3.py --data pi_full/v3/data/communication.jsonl --out pi_full/v3/output/communication --epochs 3
 ```
 
-For Groq, defaults are `TEACHER_BASE_URL=https://api.groq.com/openai/v1` and `TEACHER_MODEL=llama-3.3-70b-versatile`. Override these environment variables for another compatible provider. Never commit API keys or generated private data.
+The teacher uses Gemini's `generateContent` API. Set `GEMINI_API_KEY`; optionally set `GEMINI_MODEL` to a model ID available to that key. Never commit API keys or generated private data.
 
 ## π phase
 
@@ -82,17 +82,9 @@ The default student is a small research model, not a ChatGPT replacement. A few 
 
 ## GitHub Actions training
 
-The `.github/workflows/pi15-v3-communication.yml` workflow validates the configured
-Groq API key against the provider's model endpoint before installing training
-dependencies or generating examples. If `TEACHER_MODEL` is set, it must be
-available to that key; otherwise the workflow selects a supported available
-model. The workflow then generates the requested examples, trains the student,
-checks that the model and metrics exist, and uploads a compressed model artifact.
-Configure `GROQ_API_KEY` (or `TEACHER_API_KEY`) as a GitHub Actions secret.
+The `.github/workflows/pi15-v3-communication.yml` workflow validates `GEMINI_API_KEY`, lists models available to that key, and performs a minimal generation request before installing training dependencies or generating examples. Set the optional `GEMINI_MODEL` repository variable to override automatic model selection. The workflow then generates the requested examples, trains the student, checks that the model and metrics exist, and uploads a compressed model artifact. Configure `GEMINI_API_KEY` as a GitHub Actions secret.
 
 
 ### API preflight
 
-The training workflow validates access with a minimal `POST /chat/completions` request using the configured teacher model. It does not rely on `GET /models`, because model-list access alone is not the same as generation access.
-
-The default teacher model is `openai/gpt-oss-120b`, which is currently listed by Groq as a supported production model. Override it with the `TEACHER_MODEL` repository variable if needed.
+The training workflow first lists models available to the Gemini API key, then validates actual `generateContent` access with a tiny test request. Model-list access alone is not treated as proof that generation works. The selected model ID is passed to the dataset generator through `GEMINI_MODEL`.
