@@ -132,7 +132,9 @@ jobs:
       - name: Install training dependencies
         run: python -m pip install --upgrade pip && python -m pip install -r pi_full/v3/requirements.txt
 
-      - name: Generate communication demonstrations
+      - name: Generate communication demonstrations with Gemini
+        id: generate_data
+        continue-on-error: true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -140,7 +142,16 @@ jobs:
             --count "$EXAMPLES" \
             --out pi_full/v3/data/communication.jsonl
 
+      - name: Use offline ChatGPT-authored teacher dataset if Gemini fails
+        id: local_teacher
+        if: steps.generate_data.outcome == 'failure'
+        run: |
+          echo "Gemini generation failed; switching to the curated offline teacher dataset."
+          python .github/scripts/pi15_teacher_fallback.py \
+            --out pi_full/v3/data/communication.jsonl
+
       - name: Fine-tune pretrained instruction model with LoRA
+        if: steps.generate_data.outcome == 'success' || steps.local_teacher.outcome == 'success'
         run: |
           python pi_full/v3/train_v3.py \
             --data pi_full/v3/data/communication.jsonl \
