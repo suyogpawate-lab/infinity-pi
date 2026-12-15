@@ -49,8 +49,8 @@ def main():
     args=ap.parse_args()
     key=os.environ.get("TEACHER_API_KEY") or os.environ.get("GROQ_API_KEY")
     if not key: raise SystemExit("Set TEACHER_API_KEY (or GROQ_API_KEY) in the environment.")
-    base=os.environ.get("TEACHER_BASE_URL","https://api.groq.com/openai/v1")
-    model=os.environ.get("TEACHER_MODEL","llama-3.3-70b-versatile")
+    base=os.environ.get("TEACHER_BASE_URL") or "https://api.groq.com/openai/v1"
+    model=os.environ.get("TEACHER_MODEL") or "llama-3.3-70b-versatile"
     out=Path(args.out); out.parent.mkdir(parents=True,exist_ok=True)
     done=set()
     if out.exists():
