@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
-"""Generate an assistant-style SFT corpus from an OpenAI-compatible teacher API.
+"""Generate assistant-style supervised examples with the Gemini Developer API.
 
-Requires TEACHER_API_KEY. Optional: TEACHER_BASE_URL, TEACHER_MODEL.
+Requires GEMINI_API_KEY. Optional: GEMINI_MODEL.
 Writes JSONL incrementally so interrupted runs can be resumed safely.
 """
-import argparse, json, os, time, urllib.request, urllib.error
+import argparse
+import json
+import os
+import time
+import urllib.request
+import urllib.error
 from pathlib import Path
+
+GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
 
 PROMPTS = [
 ("clear_explanation","Explain a difficult idea clearly, define terms, then give a concrete example."),
@@ -30,63 +37,114 @@ PROMPTS = [
 ("honesty","When you do not know something, say so and explain what evidence would resolve it."),
 ]
 
-def call_teacher(base, key, model, messages, temperature):
-    url=base.rstrip("/")+"/chat/completions"
-    body=json.dumps({"model":model,"messages":messages,"temperature":temperature,
-                     "max_tokens":700}).encode()
-    req=urllib.request.Request(url, data=body, headers={
-        "Authorization":"Bearer "+key,"Content-Type":"application/json"})
+SYSTEM = (
+    "You are a careful, helpful tutor and technical assistant. Communicate naturally and precisely. "
+    "Answer the user's actual request first. Explain reasoning in a useful, concise way without exposing "
+    "hidden chain-of-thought. Distinguish facts, assumptions, and uncertainty. Never invent sources, tests, "
+    "or capabilities. Adapt depth to the user. Return only valid JSON when asked for JSON."
+)
+
+def call_teacher(key, model, messages, temperature):
+    system_text = next((m["content"] for m in messages if m["role"] == "system"), SYSTEM)
+    user_text = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+    body = {
+        "systemInstruction": {"parts": [{"text": system_text}]},
+        "contents": [{"role": "user", "parts": [{"text": user_text}]}],
+        "generationConfig": {
+            "temperature": temperature,
+            "maxOutputTokens": 900,
+            "responseMimeType": "application/json"
+        }
+    }
+    url = f"{GEMINI_API}/models/{model}:generateContent"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"x-goog-api-key": key, "Content-Type": "application/json"},
+        method="POST"
+    )
     with urllib.request.urlopen(req, timeout=120) as resp:
-        data=json.loads(resp.read().decode("utf-8"))
-    return data["choices"][0]["message"]["content"].strip()
+        data = json.loads(resp.read().decode("utf-8"))
+    candidates = data.get("candidates") or []
+    if not candidates:
+        feedback = data.get("promptFeedback", {})
+        raise ValueError("Gemini returned no candidate: " + json.dumps(feedback, ensure_ascii=False)[:300])
+    parts = candidates[0].get("content", {}).get("parts", [])
+    text = "".join(part.get("text", "") for part in parts if part.get("text"))
+    if not text.strip():
+        raise ValueError("Gemini returned an empty text candidate")
+    return text.strip()
 
 def main():
-    ap=argparse.ArgumentParser()
-    ap.add_argument("--count",type=int,default=500)
-    ap.add_argument("--out",default="data/communication.jsonl")
-    ap.add_argument("--temperature",type=float,default=0.65)
-    ap.add_argument("--pause",type=float,default=0.15)
-    args=ap.parse_args()
-    key=os.environ.get("TEACHER_API_KEY") or os.environ.get("GROQ_API_KEY")
-    if not key: raise SystemExit("Set TEACHER_API_KEY (or GROQ_API_KEY) in the environment.")
-    base=os.environ.get("TEACHER_BASE_URL") or "https://api.groq.com/openai/v1"
-    model=os.environ.get("TEACHER_MODEL") or "openai/gpt-oss-120b"
-    out=Path(args.out); out.parent.mkdir(parents=True,exist_ok=True)
-    done=set()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--count", type=int, default=500)
+    ap.add_argument("--out", default="data/communication.jsonl")
+    ap.add_argument("--temperature", type=float, default=0.65)
+    ap.add_argument("--pause", type=float, default=0.15)
+    args = ap.parse_args()
+    if args.count < 1:
+        raise SystemExit("--count must be at least 1")
+    key = os.environ.get("GEMINI_API_KEY")
+    if not key:
+        raise SystemExit("Set GEMINI_API_KEY in the environment.")
+    model = (os.environ.get("GEMINI_MODEL") or "").strip()
+    if not model:
+        raise SystemExit("GEMINI_MODEL must be selected by the workflow preflight or set in the environment.")
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    done = set()
     if out.exists():
         for line in out.read_text(encoding="utf-8").splitlines():
-            try: done.add(json.loads(line)["id"])
-            except (ValueError,KeyError): continue
+            try:
+                done.add(json.loads(line)["id"])
+            except (ValueError, KeyError):
+                continue
     for i in range(args.count):
-        topic, instruction=PROMPTS[i%len(PROMPTS)]
-        sample_id=f"{topic}-{i:06d}"
-        if sample_id in done: continue
-        user_text="Create a realistic, varied user request that tests this communication skill: "+instruction+" Return JSON only with string keys user and assistant; user is the request and assistant is the complete answer."
-        messages=[
-          {"role":"system","content":"You are a careful, helpful tutor and technical assistant. Communicate naturally and precisely. Answer the user's actual request first. Explain reasoning in a useful, concise way without exposing hidden chain-of-thought. Distinguish facts, assumptions, and uncertainty. Never invent sources, tests, or capabilities. Adapt depth to the user."},
-          {"role":"user","content":user_text}
-        ]
+        topic, instruction = PROMPTS[i % len(PROMPTS)]
+        sample_id = f"{topic}-{i:06d}"
+        if sample_id in done:
+            continue
+        request_text = (
+            "Create one realistic, varied user request that tests this communication skill: "
+            + instruction
+            + " Return JSON only with string keys user and assistant; user is the request and assistant is the complete answer."
+        )
         for attempt in range(5):
             try:
-                raw=call_teacher(base,key,model,messages,args.temperature).strip()
+                raw = call_teacher(
+                    key, model,
+                    [{"role": "system", "content": SYSTEM},
+                     {"role": "user", "content": request_text}],
+                    args.temperature
+                ).strip()
                 if raw.startswith("```"):
-                    raw=raw.split("\n",1)[-1].rsplit("```",1)[0].strip()
-                pair=json.loads(raw)
-                user=pair["user"].strip()
-                answer=pair["assistant"].strip()
-                if not (30<=len(user)<=1000 and 80<=len(answer)<=6000): raise ValueError("teacher pair length outside quality bounds")
-                row={"id":sample_id,"topic":topic,"messages":[
-                    {"role":"user","content":user},
-                    {"role":"assistant","content":answer}],
-                    "text":"User: "+user+"\nAssistant: "+answer}
-                with out.open("a",encoding="utf-8") as f:
-                    f.write(json.dumps(row,ensure_ascii=False)+"\n"); f.flush()
-                print(f"[{i+1}/{args.count}] saved {sample_id}",flush=True)
+                    raw = raw.split("\n", 1)[-1].rsplit("```", 1)[0].strip()
+                pair = json.loads(raw)
+                user = pair["user"].strip()
+                answer = pair["assistant"].strip()
+                if not (30 <= len(user) <= 1000 and 80 <= len(answer) <= 6000):
+                    raise ValueError("teacher pair length outside quality bounds")
+                row = {
+                    "id": sample_id,
+                    "topic": topic,
+                    "messages": [
+                        {"role": "user", "content": user},
+                        {"role": "assistant", "content": answer}
+                    ],
+                    "text": "User: " + user + "\nAssistant: " + answer
+                }
+                with out.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+                    handle.flush()
+                print(f"[{i + 1}/{args.count}] saved {sample_id}", flush=True)
                 break
-            except (urllib.error.URLError,urllib.error.HTTPError,KeyError,ValueError,TimeoutError) as e:
-                if attempt==4: raise
-                print(f"retry {sample_id}: {e}",flush=True); time.sleep(2**attempt)
+            except (urllib.error.URLError, urllib.error.HTTPError, KeyError, ValueError, TimeoutError) as exc:
+                if attempt == 4:
+                    raise
+                print(f"retry {sample_id}: {type(exc).__name__}: {exc}", flush=True)
+                time.sleep(2 ** attempt)
         time.sleep(args.pause)
-    print(f"Dataset generation complete: {out}",flush=True)
+    print(f"Dataset generation complete: {out}", flush=True)
 
-if __name__=="__main__": main()
+if __name__ == "__main__":
+    main()
