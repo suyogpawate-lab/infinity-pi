@@ -1,5 +1,5 @@
 name: Infinity-Pi Qwen weight conversion and compression
-"on":
+on:
   push:
     branches: [qwen-distilled-2m]
     paths:
