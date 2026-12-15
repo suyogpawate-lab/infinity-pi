@@ -52,7 +52,7 @@ def call_teacher(key, model, messages, temperature):
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
         "generationConfig": {
             "temperature": temperature,
-            "maxOutputTokens": 900,
+            "maxOutputTokens": 2048,
             "responseMimeType": "application/json"
         }
     }
@@ -69,10 +69,14 @@ def call_teacher(key, model, messages, temperature):
     if not candidates:
         feedback = data.get("promptFeedback", {})
         raise ValueError("Gemini returned no candidate: " + json.dumps(feedback, ensure_ascii=False)[:300])
-    parts = candidates[0].get("content", {}).get("parts", [])
+    candidate = candidates[0]
+    parts = candidate.get("content", {}).get("parts", [])
     text = "".join(part.get("text", "") for part in parts if part.get("text"))
+    finish_reason = candidate.get("finishReason", "unknown")
     if not text.strip():
-        raise ValueError("Gemini returned an empty text candidate")
+        raise ValueError(f"Gemini returned an empty text candidate (finishReason={finish_reason})")
+    if finish_reason == "MAX_TOKENS":
+        raise ValueError("Gemini truncated the JSON response at the output-token limit")
     return text.strip()
 
 def main():
@@ -109,7 +113,7 @@ def main():
             + instruction
             + " Return JSON only with string keys user and assistant; user is the request and assistant is the complete answer."
         )
-        for attempt in range(5):
+        for attempt in range(7):
             try:
                 raw = call_teacher(
                     key, model,
@@ -139,10 +143,11 @@ def main():
                 print(f"[{i + 1}/{args.count}] saved {sample_id}", flush=True)
                 break
             except (urllib.error.URLError, urllib.error.HTTPError, KeyError, ValueError, TimeoutError) as exc:
-                if attempt == 4:
+                if attempt == 6:
                     raise
-                print(f"retry {sample_id}: {type(exc).__name__}: {exc}", flush=True)
-                time.sleep(2 ** attempt)
+                delay = min(30, 5 * (2 ** attempt))
+                print(f"retry {sample_id} in {delay}s: {type(exc).__name__}: {exc}", flush=True)
+                time.sleep(delay)
         time.sleep(args.pause)
     print(f"Dataset generation complete: {out}", flush=True)
 
