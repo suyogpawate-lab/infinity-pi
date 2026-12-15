@@ -1,0 +1,141 @@
+name: PI15 v3 — continue trained checkpoint with longer context
+run-name: PI15 v3 checkpoint continuation (BPTT 64)
+on:
+  push:
+    branches: [pi15-v3-checkpoint-continuation]
+    paths:
+      - "pi_full/native/pi15_v2_longctx.c"
+      - ".github/workflows/pi15-v3-checkpoint-continuation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: pi15-v3-checkpoint-continuation
+  cancel-in-progress: false
+
+jobs:
+  continue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Retrieve the already-trained 1 GB checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pi15-base
+          gh run download 49301118991 --repo "${GITHUB_REPOSITORY}" \
+            --name pi15-v2-1gb-stem-continuation --dir /tmp/pi15-base
+          BASE="$(find /tmp/pi15-base -type f -name '*.bin' -print -quit)"
+          test -n "$BASE"
+          test "$(wc -c < "$BASE")" -eq 108756
+          echo "Checkpoint before continuation:"
+          sha256sum "$BASE"
+          printf '%s  %s\n' \
+            "735c11db01ba24dfeff4a1f95a0dc1136282caf50fba840a81562919a8f25a8e" "$BASE" \
+            | sha256sum -c -
+          cp "$BASE" /tmp/pi15_v2_1gb_preserved.bin
+          chmod a-w /tmp/pi15_v2_1gb_preserved.bin
+
+      - name: Prepare the same 1 GB English STEM corpus
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check pyarrow
+          curl -fL --retry 5 --retry-all-errors \
+            "https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/resolve/87f09149ef4734204d70ed1d046ddc9ca3f2b8f9/sample/10BT/000_00000.parquet" \
+            -o /tmp/fineweb_edu_000.parquet
+          test "$(wc -c < /tmp/fineweb_edu_000.parquet)" -gt 1000000000
+          python - <<'PY'
+          import os, re, zipfile
+          import pyarrow.parquet as pq
+
+          target = 1_000_000_000
+          with zipfile.ZipFile("corpus/english_science_training_corpus.zip") as z:
+              names = [n for n in z.namelist()
+                       if n.endswith("english_science_training_corpus.txt")]
+              if not names:
+                  raise SystemExit("The existing English/science corpus was not found.")
+              with z.open(names[0]) as src, open("/tmp/pi15_train.txt", "wb") as out:
+                  while out.tell() < target:
+                      block = src.read(min(1024 * 1024, target - out.tell()))
+                      if not block:
+                          break
+                      out.write(block)
+
+          pattern = re.compile(
+              r"\b(mathematics?|algebra|geometry|trigonometry|calculus|statistics|probability|"
+              r"theorem|equation|physics|chemistry|biology|science|scientific|engineering|"
+              r"computer science|algorithm|programming|atom|molecule|quantum|thermodynamics|"
+              r"electricity|magnetism|optics|astronomy|genetics|photosynthesis|cell biology|"
+              r"neuroscience|geology|ecology|energy|force|motion|gravity|electromagnetism)\b",
+              re.I,
+          )
+          path = "/tmp/pi15_train.txt"
+          used = os.path.getsize(path)
+          parquet = pq.ParquetFile("/tmp/fineweb_edu_000.parquet")
+
+          def append_pass(stem_only):
+              global used
+              with open(path, "ab") as out:
+                  for batch in parquet.iter_batches(batch_size=256, columns=["text", "score"]):
+                      for text, score in zip(batch.column("text").to_pylist(),
+                                              batch.column("score").to_pylist()):
+                          if used >= target:
+                              return
+                          if not text or (score is not None and score < 3.0):
+                              continue
+                          if stem_only and not pattern.search(text):
+                              continue
+                          raw = text.encode("utf-8", errors="ignore") + b"\n\n"
+                          take = min(len(raw), target - used)
+                          out.write(raw[:take])
+                          used += take
+
+          append_pass(True)
+          if used < target:
+              print(f"STEM pass filled {used:,} bytes; topping up with high-score educational text.")
+              append_pass(False)
+          if used != target:
+              raise SystemExit(f"Expected exactly {target} bytes, got {used}.")
+          print(f"Prepared {os.path.getsize(path):,} corpus bytes.")
+          PY
+          sha256sum /tmp/pi15_train.txt
+
+      - name: Compile checkpoint-compatible PI15 long-context engine
+        run: |
+          set -euo pipefail
+          cc -O3 -march=native -std=c11 -Wall -Wextra -Werror \
+            pi_full/native/pi15_v2_longctx.c -lm -o /tmp/pi15_v3
+          /tmp/pi15_v3 stats
+
+      - name: Continue training from the preserved 1 GB checkpoint
+        run: |
+          set -euo pipefail
+          MODEL=/tmp/pi15_v3_longctx_continued.bin
+          cp /tmp/pi15_v2_1gb_preserved.bin "$MODEL"
+          BEFORE="$(sha256sum "$MODEL" | cut -d' ' -f1)"
+          /tmp/pi15_v3 train /tmp/pi15_train.txt 1 "$MODEL"
+          test -s "$MODEL"
+          AFTER="$(sha256sum "$MODEL" | cut -d' ' -f1)"
+          test "$BEFORE" != "$AFTER"
+          printf '%s  %s\n' "$AFTER" "$MODEL" > "$MODEL.sha256"
+          echo "Preserved base: $BEFORE"
+          echo "Continued model: $AFTER"
+          printf 'Explain why the sky appears blue.\nWhat is an atom?\n' | \
+            /tmp/pi15_v3 chat "$MODEL" | head -c 1200 || true
+          /tmp/pi15_v3 eval /tmp/pi15_train.txt "$MODEL"
+
+      - name: Upload new checkpoint separately; keep v2 artifact untouched
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi15-v3-longctx-checkpoint-continuation
+          path: |
+            /tmp/pi15_v3_longctx_continued.bin
+            /tmp/pi15_v3_longctx_continued.bin.sha256
+          if-no-files-found: error
+          retention-days: 30
