@@ -49,6 +49,7 @@ def main():
     if not (Path(a.adapter)/"adapter_config.json").exists():
         raise SystemExit(f"LoRA adapter not found: {a.adapter}. Complete training first.")
     tok=AutoTokenizer.from_pretrained(a.adapter,use_fast=True)
+    tok.truncation_side="left"  # preserve the newest user turn and chat-generation suffix
     dtype=torch.float16 if torch.cuda.is_available() else torch.float32
     base=AutoModelForCausalLM.from_pretrained(a.base_model,torch_dtype=dtype)
     model=PeftModel.from_pretrained(base,a.adapter)
