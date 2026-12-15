@@ -3,7 +3,7 @@ import argparse,json,random
 from pathlib import Path
 import torch
 from torch import nn
-VOCAB,EMBED,HIDDEN,LAYERS=256,96,416,2
+VOCAB,EMBED,HIDDEN,LAYERS=256,96,432,2
 class InfinityPiStudent(nn.Module):
  def __init__(self):
   super().__init__(); self.embedding=nn.Embedding(VOCAB,EMBED); self.recurrent=nn.GRU(EMBED,HIDDEN,LAYERS,batch_first=True); self.norm=nn.LayerNorm(HIDDEN); self.output=nn.Linear(HIDDEN,VOCAB); self.pi_initialize()
