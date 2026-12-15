@@ -134,8 +134,7 @@ jobs:
 
       - name: Generate communication demonstrations
         env:
-          TEACHER_API_KEY: ${{ secrets.TEACHER_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python pi_full/v3/teacher_dataset.py \
             --count "$EXAMPLES" \
