@@ -1,0 +1,58 @@
+name: PI15 v3 communication-first training
+
+on:
+  workflow_dispatch:
+    inputs:
+      examples:
+        description: "Number of teacher examples to generate"
+        required: true
+        default: "500"
+      epochs:
+        description: "Student training epochs"
+        required: true
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install training dependencies
+        run: python -m pip install -r pi_full/v3/requirements.txt
+      - name: Generate communication demonstrations
+        env:
+          TEACHER_API_KEY: ${{ secrets.TEACHER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TEACHER_BASE_URL: ${{ vars.TEACHER_BASE_URL }}
+          TEACHER_MODEL: ${{ vars.TEACHER_MODEL }}
+        run: |
+          python pi_full/v3/teacher_dataset.py \
+            --count "${{ inputs.examples }}" \
+            --out pi_full/v3/data/communication.jsonl
+      - name: Train π-seeded Transformer student
+        run: |
+          python pi_full/v3/train_v3.py \
+            --data pi_full/v3/data/communication.jsonl \
+            --out output/pi15-v3-communication \
+            --epochs "${{ inputs.epochs }}" \
+            --seq-len 512 --batch 4 --grad-accum 8
+      - name: Package model and metrics
+        run: |
+          tar -czf pi15-v3-communication.tar.gz output/pi15-v3-communication
+          sha256sum pi15-v3-communication.tar.gz > pi15-v3-communication.tar.gz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi15-v3-communication
+          path: |
+            pi15-v3-communication.tar.gz
+            pi15-v3-communication.tar.gz.sha256
+            output/pi15-v3-communication/metrics.json
+          retention-days: 30
