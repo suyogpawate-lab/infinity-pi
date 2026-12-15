@@ -52,8 +52,16 @@ def call_teacher(key, model, messages, temperature):
         "contents": [{"role": "user", "parts": [{"text": user_text}]}],
         "generationConfig": {
             "temperature": temperature,
-            "maxOutputTokens": 2048,
-            "responseMimeType": "application/json"
+            "maxOutputTokens": 3072,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "OBJECT",
+                "properties": {
+                    "user": {"type": "STRING"},
+                    "assistant": {"type": "STRING"}
+                },
+                "required": ["user", "assistant"]
+            }
         }
     }
     url = f"{GEMINI_API}/models/{model}:generateContent"
