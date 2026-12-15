@@ -72,6 +72,7 @@ def main():
                       lora_dropout=0.05,target_modules=found,
                       bias="none")
     model=get_peft_model(model,config)
+    model.enable_input_require_grads()
     model.print_trainable_parameters()
     collator=DataCollatorForLanguageModeling(tokenizer=tok,mlm=False)
     out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
