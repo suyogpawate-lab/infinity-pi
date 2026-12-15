@@ -60,7 +60,7 @@ jobs:
               sys.exit("ERROR: Missing TEACHER_API_KEY or GROQ_API_KEY repository secret.")
 
           base = (os.environ.get("TEACHER_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
-          model = (os.environ.get("TEACHER_MODEL") or "llama-3.3-70b-versatile").strip()
+          model = (os.environ.get("TEACHER_MODEL") or "openai/gpt-oss-120b").strip()
           body = json.dumps({
               "model": model,
               "messages": [{"role": "user", "content": "Reply with OK."}],
