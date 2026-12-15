@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a clean assistant-style SFT corpus from an OpenAI-compatible teacher API.
+"""Generate an assistant-style SFT corpus from an OpenAI-compatible teacher API.
 
 Requires TEACHER_API_KEY. Optional: TEACHER_BASE_URL, TEACHER_MODEL.
 Writes JSONL incrementally so interrupted runs can be resumed safely.
@@ -61,18 +61,19 @@ def main():
         topic, instruction=PROMPTS[i%len(PROMPTS)]
         sample_id=f"{topic}-{i:06d}"
         if sample_id in done: continue
+        user_text="Please demonstrate this communication skill in a complete response: "+instruction
         messages=[
-          {"role":"system","content":"You are a careful, helpful tutor and technical assistant. Communicate naturally and precisely. Answer the user's actual question first. Explain reasoning in a useful, concise way without exposing hidden chain-of-thought. Distinguish facts, assumptions, and uncertainty. Never invent sources, tests, or capabilities. Adapt depth to the user."},
-          {"role":"user","content":instruction+" Create one realistic user question that tests this skill, then answer it fully. Output only the assistant answer; do not include a fabricated user message."}
+          {"role":"system","content":"You are a careful, helpful tutor and technical assistant. Communicate naturally and precisely. Answer the user's actual request first. Explain reasoning in a useful, concise way without exposing hidden chain-of-thought. Distinguish facts, assumptions, and uncertainty. Never invent sources, tests, or capabilities. Adapt depth to the user."},
+          {"role":"user","content":user_text}
         ]
         for attempt in range(5):
             try:
                 answer=call_teacher(base,key,model,messages,args.temperature)
                 if len(answer)<80 or len(answer)>6000: raise ValueError("answer length outside quality bounds")
                 row={"id":sample_id,"topic":topic,"messages":[
-                    {"role":"user","content":instruction},
+                    {"role":"user","content":user_text},
                     {"role":"assistant","content":answer}],
-                    "text":"User: "+instruction+"\nAssistant: "+answer}
+                    "text":"User: "+user_text+"\nAssistant: "+answer}
                 with out.open("a",encoding="utf-8") as f:
                     f.write(json.dumps(row,ensure_ascii=False)+"\n"); f.flush()
                 print(f"[{i+1}/{args.count}] saved {sample_id}",flush=True)
@@ -81,6 +82,6 @@ def main():
                 if attempt==4: raise
                 print(f"retry {sample_id}: {e}",flush=True); time.sleep(2**attempt)
         time.sleep(args.pause)
-    print(f"Dataset ready: {out} ({len(done)+args.count} target records)",flush=True)
+    print(f"Dataset generation complete: {out}",flush=True)
 
 if __name__=="__main__": main()
