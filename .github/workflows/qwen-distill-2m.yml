@@ -1,53 +1,40 @@
-name: Infinity-Pi Qwen weight conversion and compression
+name: Infinity Pi Qwen training
 on:
   push:
-    branches: [qwen-distilled-2m]
-    paths:
-      - "pi_full/distill/**"
-      - ".github/workflows/qwen-distill-2m.yml"
-  workflow_dispatch:
-    inputs:
-      examples:
-        description: "Teacher examples"
-        required: false
-        default: "600"
-      epochs:
-        description: "Student epochs"
-        required: false
-        default: "3"
+    branches:
+      - qwen-distilled-2m
 jobs:
-  convert-and-train:
+  train:
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    defaults:
-      run:
-        working-directory: pi_full/distill
     env:
-      HF_HOME: ${{ runner.temp }}/huggingface
-      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HOME: /tmp/huggingface
       TOKENIZERS_PARALLELISM: "false"
+      HF_HUB_DISABLE_TELEMETRY: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install CPU training dependencies
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install accelerate sentencepiece safetensors
           pip install "transformers @ git+https://github.com/huggingface/transformers.git@main"
-      - name: Convert actual Qwen tensors into PI byte-layer initialisation
+      - name: Convert Qwen learned tensors into PI byte layers
+        working-directory: pi_full/distill
         run: python qwen_weight_transfer.py
-      - name: Generate Qwen teacher demonstrations
-        run: |
-          COUNT="${{ github.event.inputs.examples || '600' }}"
-          python teacher_generate.py --limit "$COUNT" --max-new-tokens 96
-      - name: Train compressed native Infinity-Pi
-        run: |
-          EPOCHS="${{ github.event.inputs.epochs || '3' }}"
-          python student.py --epochs "$EPOCHS" --steps-per-epoch 300 --batch-size 8 --seq-len 192
-      - name: Verify converted student checkpoint
+      - name: Generate Qwen teacher examples
+        working-directory: pi_full/distill
+        run: python teacher_generate.py --limit 600 --max-new-tokens 96
+      - name: Train the 1.9M parameter native PI student
+        working-directory: pi_full/distill
+        run: python student.py --epochs 3 --steps-per-epoch 300 --batch-size 8 --seq-len 192
+      - name: Verify standalone checkpoint
+        working-directory: pi_full/distill
         run: |
           python - <<'PY'
           import torch
@@ -58,9 +45,10 @@ jobs:
           n = sum(x.numel() for x in m.parameters())
           assert n == p["parameters"] and 1_800_000 <= n <= 2_000_000, n
           assert p["teacher_required_at_runtime"] is False
-          print(f"Verified standalone Infinity-Pi: {n:,} parameters")
+          print("Verified standalone Infinity-Pi:", n, "parameters")
           PY
-      - uses: actions/upload-artifact@v4
+      - name: Upload trained model
+        uses: actions/upload-artifact@v4
         with:
           name: infinity-pi-qwen-weight-converted-2m
           path: |
