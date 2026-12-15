@@ -76,7 +76,7 @@ def main():
             texts += (pi_rows*repeats)[:max(1,round(len(texts)*a.pi_ratio/(1-a.pi_ratio)))]
     out=Path(a.out); out.mkdir(parents=True,exist_ok=True)
     tok=make_tokenizer(texts,out,a.vocab)
-    encoded=tok(texts,truncation=True,max_length=a.seq_len,add_special_tokens=True)
+    encoded=tok([tok.bos_token+t+tok.eos_token for t in texts],truncation=True,max_length=a.seq_len,add_special_tokens=False)
     records=[{"input_ids":ids,"attention_mask":mask} for ids,mask in zip(encoded["input_ids"],encoded["attention_mask"]) if len(ids)>=8]
     if len(records)<10: raise SystemExit("Need at least 10 usable examples; generate more teacher data.")
     random.shuffle(records)
