@@ -1,66 +1,44 @@
-# PI15 v3 — compact instruction-model fine-tuning
+# PI15 v3 — native from-scratch training track
 
-PI15 v3 now starts from the pretrained **HuggingFaceTB/SmolLM2-360M-Instruct** model and adapts it with LoRA. It no longer tries to learn language from random weights. This is a much stronger starting point for a small local assistant.
+**This project is not SmolLM, Llama, GPT, or a LoRA adapter.** The native PI15 track trains its own weights from random initialization using the repository's C implementation.
 
-## Training pipeline
+## Actual model used
 
-1. Gemini generates communication demonstrations and writes them incrementally to JSONL.
-2. `train_v3.py` formats the conversations with the base model's chat template and fine-tunes LoRA adapters.
-3. The workflow evaluates the adapter, packages the adapter/tokenizer/metrics, and uploads a GitHub Actions artifact.
+The current native training baseline is `pi_full/native/pi15_v2.c`:
 
-The trained artifact is an **adapter**, not a standalone model. At inference time it is loaded on top of the matching base model. The base model remains separately downloadable from Hugging Face.
+- Byte-level vocabulary: 256 values.
+- Recurrent neural network: 48 tanh hidden units.
+- 27,184 trainable parameters.
+- π-seeded deterministic pseudo-random initialization.
+- Truncated backpropagation through time with 16-byte windows.
+- Softmax next-byte prediction, gradient clipping, and per-epoch checkpointing.
+- Checkpoint format: native `PI15V2` binary weights.
 
-## Start training
+The initialization is seeded with the π literal; it does not yet directly index π digits as weights. This is a genuine from-scratch model, but a small experimental RNN—not a transformer and not a ChatGPT-equivalent system.
 
-Configure the GitHub Actions secret `GEMINI_API_KEY`. The workflow validates the key and selects a model that supports `generateContent`. Optional repository variable `GEMINI_MODEL` overrides automatic model selection.
+## Training data
 
-The workflow defaults to 500 teacher examples and 3 epochs. These settings are a first fine-tuning run, not enough to create a ChatGPT-equivalent model. More varied, reviewed data and repeated held-out evaluation will be needed.
+`.github/scripts/pi15_teacher_fallback.py` and `.github/scripts/pi15_curriculum_extra.py` contain original ChatGPT-authored STEM, programming, reasoning, and communication examples. The dataset builder creates a plain-text next-byte-prediction corpus for the C model. It does not tokenize messages with a pretrained tokenizer.
 
-## Local training
+The current authored seed has 79 distinct topic-answer pairs and five prompt framings per pair (395 lines). Those framings add wording variety, not 395 independent facts. This is a useful smoke-test curriculum, not a truly massive corpus. A larger independently authored and carefully validated corpus is needed for meaningful language capability.
 
-Python 3.10+ is recommended. A CUDA training machine is preferable, although CPU training is supported.
+## GitHub Actions
 
-```bash
-python -m pip install -r pi_full/v3/requirements.txt
-export GEMINI_API_KEY="your-gemini-api-key"
-python pi_full/v3/teacher_dataset.py --count 500 --out pi_full/v3/data/communication.jsonl
-python pi_full/v3/train_v3.py \
-  --data pi_full/v3/data/communication.jsonl \
-  --out output/pi15-v3-instruct \
-  --base-model HuggingFaceTB/SmolLM2-360M-Instruct \
-  --epochs 3
+The workflow compiles `pi15_v2.c`, creates the plain-text corpus, initializes a fresh native checkpoint, trains for the configured epochs, and uploads the binary checkpoint and corpus. It does not download pretrained weights and does not call Gemini or another teacher API.
+
+## Local Termux commands
+
+From `pi_full/native`:
+
+```sh
+cc -O2 -std=c11 -Wall -Wextra -o pi15_v2 pi15_v2.c -lm
+./pi15_v2 stats
+./pi15_v2 train ../../v3/data/pi15_from_scratch.txt 3 pi15_from_scratch.bin
+./pi15_v2 chat pi15_from_scratch.bin
 ```
 
-## Chat with the adapter
+Keep this checkpoint separate from `pi15_v2.bin` and the original `pi15.bin`; the training workflow creates a fresh model rather than silently resuming or overwriting a user's existing weights.
 
-After downloading/extracting the adapter artifact and installing the requirements:
+## Important limitations
 
-```bash
-python pi_full/v3/chat_v3.py \
-  --base-model HuggingFaceTB/SmolLM2-360M-Instruct \
-  --adapter output/pi15-v3-instruct/adapter
-```
-
-Chat history and explicitly saved facts are stored locally in SQLite at `~/.pi15-v3/memory.sqlite3`. The active model context is still bounded by the base model's context window; older history is retrieved selectively rather than attended to all at once.
-
-Commands: `:remember <fact>`, `:memories`, `:forget <id>`, `:new`, `:quit`.
-
-## What this model can and cannot become
-
-SmolLM2-360M-Instruct already has language and instruction-following capability from pretraining. LoRA fine-tuning can adapt its style and improve performance on the examples, but a 360-million-parameter model cannot be expected to match GPT-6. The goal is a compact, useful assistant that can run with modest resources—not a claim of parity with a frontier model.
-
-## π research track
-
-π digits can be studied as a separate auxiliary experiment, but raw digits do not teach semantic knowledge or reasoning. Do not mix a large π-only objective into the assistant adapter without measuring whether it harms language performance.
-
-## Files
-
-- `teacher_dataset.py` — Gemini demonstration generation.
-- `train_v3.py` — pretrained base-model LoRA fine-tuning.
-- `chat_v3.py` — local chat with SQLite memory and LoRA adapter.
-- `requirements.txt` — training/runtime dependencies.
-- `.github/workflows/pi15-v3-communication.yml` — cloud training workflow.
-
-## Workflow run management
-
-A newer push to `pi_full/v3/` cancels an obsolete in-progress training run so the latest corrected pipeline can run without waiting behind stale dataset generation.
+A byte-level RNN with 27k parameters and a few hundred examples will not learn broad language competence. It may learn local character patterns and fragments of the training format, but fluent, reliable dialogue requires a much larger architecture and far more diverse data. We should measure held-out loss and generated samples rather than claim success from a completed workflow alone.
