@@ -140,7 +140,7 @@ jobs:
             --count "$EXAMPLES" \
             --out pi_full/v3/data/communication.jsonl
 
-      - name: Train π-seeded Transformer student
+      - name: Fine-tune pretrained instruction model with LoRA
         run: |
           python pi_full/v3/train_v3.py \
             --data pi_full/v3/data/communication.jsonl \
