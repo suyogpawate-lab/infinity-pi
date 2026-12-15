@@ -23,7 +23,7 @@ jobs:
       run:
         working-directory: pi_full/distill
     env:
-      HF_HOME: \${{ runner.temp }}/huggingface
+      HF_HOME: ${{ runner.temp }}/huggingface
       HF_HUB_DISABLE_TELEMETRY: "1"
       TOKENIZERS_PARALLELISM: "false"
     steps:
@@ -41,11 +41,11 @@ jobs:
         run: python qwen_weight_transfer.py
       - name: Generate Qwen teacher demonstrations
         run: |
-          COUNT="\${{ github.event.inputs.examples || '600' }}"
+          COUNT="${{ github.event.inputs.examples || '600' }}"
           python teacher_generate.py --limit "$COUNT" --max-new-tokens 96
       - name: Train compressed native Infinity-Pi
         run: |
-          EPOCHS="\${{ github.event.inputs.epochs || '3' }}"
+          EPOCHS="${{ github.event.inputs.epochs || '3' }}"
           python student.py --epochs "$EPOCHS" --steps-per-epoch 300 --batch-size 8 --seq-len 192
       - name: Verify converted student checkpoint
         run: |
