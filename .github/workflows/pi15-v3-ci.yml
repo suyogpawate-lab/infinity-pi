@@ -24,4 +24,4 @@ jobs:
         with:
           python-version: "3.11"
       - name: Compile Python sources
-        run: python -m py_compile pi_full/v3/teacher_dataset.py pi_full/v3/train_v3.py
+        run: python -m py_compile pi_full/v3/teacher_dataset.py pi_full/v3/train_v3.py pi_full/v3/chat_v3.py
