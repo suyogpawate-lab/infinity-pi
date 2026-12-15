@@ -88,3 +88,7 @@ The `.github/workflows/pi15-v3-communication.yml` workflow validates `GEMINI_API
 ### API preflight
 
 The training workflow first lists models available to the Gemini API key, then validates actual `generateContent` access with a tiny test request. Model-list access alone is not treated as proof that generation works. The selected model ID is passed to the dataset generator through `GEMINI_MODEL`.
+
+### Automated training
+
+The GitHub Actions training workflow uses the `GEMINI_API_KEY` Actions secret to generate communication demonstrations, then trains and packages the PI15 v3 student model. Check the workflow run and its uploaded artifact for the actual training result; adding the secret alone does not mean training has completed.
