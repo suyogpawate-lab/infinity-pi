@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   stage2:
-    if: \${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -29,8 +29,9 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: pi15-v3-instruct-adapter
-          run-id: \${{ github.event.workflow_run.id }}
-          github-token: \${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
           path: stage1
       - name: Install training dependencies
         run: |
