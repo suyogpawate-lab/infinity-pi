@@ -1,0 +1,27 @@
+name: PI15 v3 source validation
+
+on:
+  pull_request:
+    paths:
+      - "pi_full/v3/**"
+      - ".github/workflows/pi15-v3-*.yml"
+  push:
+    branches:
+      - v3-communication-first
+    paths:
+      - "pi_full/v3/**"
+      - ".github/workflows/pi15-v3-*.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile Python sources
+        run: python -m py_compile pi_full/v3/teacher_dataset.py pi_full/v3/train_v3.py pi_full/v3/chat_v3.py
