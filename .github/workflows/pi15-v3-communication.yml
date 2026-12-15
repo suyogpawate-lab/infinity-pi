@@ -45,7 +45,7 @@ jobs:
           cache: pip
           cache-dependency-path: pi_full/v3/requirements.txt
 
-      - name: Validate Groq credentials and select an available model
+      - name: Validate Groq chat access and select the teacher model
         env:
           TEACHER_API_KEY: ${{ secrets.TEACHER_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -60,41 +60,45 @@ jobs:
               sys.exit("ERROR: Missing TEACHER_API_KEY or GROQ_API_KEY repository secret.")
 
           base = (os.environ.get("TEACHER_BASE_URL") or "https://api.groq.com/openai/v1").rstrip("/")
-          requested = (os.environ.get("TEACHER_MODEL") or "").strip()
+          model = (os.environ.get("TEACHER_MODEL") or "llama-3.3-70b-versatile").strip()
+          body = json.dumps({
+              "model": model,
+              "messages": [{"role": "user", "content": "Reply with OK."}],
+              "max_tokens": 4,
+              "temperature": 0
+          }).encode("utf-8")
           req = urllib.request.Request(
-              base + "/models",
-              headers={"Authorization": "Bearer " + key, "Accept": "application/json"},
+              base + "/chat/completions",
+              data=body,
+              headers={
+                  "Authorization": "Bearer " + key,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json"
+              },
+              method="POST"
           )
           try:
-              with urllib.request.urlopen(req, timeout=30) as response:
+              with urllib.request.urlopen(req, timeout=45) as response:
                   payload = json.loads(response.read().decode("utf-8"))
           except urllib.error.HTTPError as exc:
-              if exc.code in (401, 403):
-                  sys.exit(f"ERROR: Groq rejected the configured API key (HTTP {exc.code}). Replace the GROQ_API_KEY secret with an active key; the key itself is never printed.")
-              sys.exit(f"ERROR: Groq model-access check failed (HTTP {exc.code}).")
+              detail = exc.read(2048).decode("utf-8", "replace")
+              try:
+                  parsed = json.loads(detail)
+                  detail = str(parsed.get("error", {}).get("message", parsed.get("message", "No API error message returned")))
+              except Exception:
+                  detail = "No readable API error message returned"
+              detail = " ".join(detail.split())[:400]
+              sys.exit(f"ERROR: Groq chat-completions preflight was denied (HTTP {exc.code}): {detail}")
           except Exception as exc:
-              sys.exit("ERROR: Could not reach the Groq API for preflight validation: " + type(exc).__name__)
+              sys.exit("ERROR: Could not reach Groq chat-completions endpoint: " + type(exc).__name__)
 
-          available = {item.get("id") for item in payload.get("data", []) if item.get("id")}
-          if requested:
-              if requested not in available:
-                  sys.exit("ERROR: TEACHER_MODEL is not available to this API key. Update the repository variable to a model listed by the Groq API.")
-              selected = requested
-          else:
-              preferred = [
-                  "openai/gpt-oss-120b",
-                  "llama-3.3-70b-versatile",
-                  "llama-4-scout-17b-16e-instruct",
-                  "openai/gpt-oss-20b",
-              ]
-              selected = next((name for name in preferred if name in available), None)
-              if not selected:
-                  sys.exit("ERROR: No supported teacher model was found in the models available to this Groq key. Set TEACHER_MODEL to an available model.")
+          if not payload.get("choices"):
+              sys.exit("ERROR: Groq responded, but the chat-completions response contained no choices.")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-              env.write("TEACHER_BASE_URL=" + base + "\n")
-              env.write("TEACHER_MODEL=" + selected + "\n")
-          print("Groq authentication: OK")
-          print("Teacher model access: OK (" + selected + ")")
+              env.write("TEACHER_BASE_URL=" + base + "\\n")
+              env.write("TEACHER_MODEL=" + model + "\\n")
+          print("Groq chat-completions access: OK")
+          print("Teacher model selected: " + model)
           PY
 
       - name: Install training dependencies
