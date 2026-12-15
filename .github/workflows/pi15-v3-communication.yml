@@ -144,24 +144,26 @@ jobs:
         run: |
           python pi_full/v3/train_v3.py \
             --data pi_full/v3/data/communication.jsonl \
-            --out output/pi15-v3-communication \
+            --out output/pi15-v3-instruct \
+            --base-model HuggingFaceTB/SmolLM2-360M-Instruct \
             --epochs "$EPOCHS" \
-            --seq-len 512 --batch 4 --grad-accum 8
+            --seq-len 512 --batch 2 --grad-accum 8
 
       - name: Verify model output and package
         run: |
-          test -s output/pi15-v3-communication/model/config.json
-          test -s output/pi15-v3-communication/metrics.json
-          tar -czf pi15-v3-communication.tar.gz output/pi15-v3-communication
-          sha256sum pi15-v3-communication.tar.gz > pi15-v3-communication.tar.gz.sha256
+          test -s output/pi15-v3-instruct/adapter/adapter_config.json
+          test -s output/pi15-v3-instruct/metrics.json
+          tar -czf pi15-v3-instruct-adapter.tar.gz output/pi15-v3-instruct
+          sha256sum pi15-v3-instruct-adapter.tar.gz > pi15-v3-instruct-adapter.tar.gz.sha256
 
       - name: Upload trained model
         uses: actions/upload-artifact@v4
         with:
-          name: pi15-v3-communication
+          name: pi15-v3-instruct-adapter
           path: |
-            pi15-v3-communication.tar.gz
-            pi15-v3-communication.tar.gz.sha256
-            output/pi15-v3-communication/metrics.json
+            pi15-v3-instruct-adapter.tar.gz
+            pi15-v3-instruct-adapter.tar.gz.sha256
+            output/pi15-v3-instruct/metrics.json
+            output/pi15-v3-instruct/base_model.json
           if-no-files-found: error
           retention-days: 30
