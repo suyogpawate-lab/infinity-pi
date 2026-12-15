@@ -60,3 +60,7 @@ SmolLM2-360M-Instruct already has language and instruction-following capability 
 - `chat_v3.py` — local chat with SQLite memory and LoRA adapter.
 - `requirements.txt` — training/runtime dependencies.
 - `.github/workflows/pi15-v3-communication.yml` — cloud training workflow.
+
+## Workflow run management
+
+A newer push to `pi_full/v3/` cancels an obsolete in-progress training run so the latest corrected pipeline can run without waiting behind stale dataset generation.
