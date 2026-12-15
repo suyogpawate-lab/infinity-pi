@@ -61,19 +61,22 @@ def main():
         topic, instruction=PROMPTS[i%len(PROMPTS)]
         sample_id=f"{topic}-{i:06d}"
         if sample_id in done: continue
-        user_text="Please demonstrate this communication skill in a complete response: "+instruction
+        user_text="Create a realistic, varied user request that tests this communication skill: "+instruction+" Return JSON only with string keys user and assistant; user is the request and assistant is the complete answer."
         messages=[
           {"role":"system","content":"You are a careful, helpful tutor and technical assistant. Communicate naturally and precisely. Answer the user's actual request first. Explain reasoning in a useful, concise way without exposing hidden chain-of-thought. Distinguish facts, assumptions, and uncertainty. Never invent sources, tests, or capabilities. Adapt depth to the user."},
           {"role":"user","content":user_text}
         ]
         for attempt in range(5):
             try:
-                answer=call_teacher(base,key,model,messages,args.temperature)
-                if len(answer)<80 or len(answer)>6000: raise ValueError("answer length outside quality bounds")
+                raw=call_teacher(base,key,model,messages,args.temperature)
+                pair=json.loads(raw)
+                user=pair["user"].strip()
+                answer=pair["assistant"].strip()
+                if not (30<=len(user)<=1000 and 80<=len(answer)<=6000): raise ValueError("teacher pair length outside quality bounds")
                 row={"id":sample_id,"topic":topic,"messages":[
-                    {"role":"user","content":user_text},
+                    {"role":"user","content":user},
                     {"role":"assistant","content":answer}],
-                    "text":"User: "+user_text+"\nAssistant: "+answer}
+                    "text":"User: "+user+"\nAssistant: "+answer}
                 with out.open("a",encoding="utf-8") as f:
                     f.write(json.dumps(row,ensure_ascii=False)+"\n"); f.flush()
                 print(f"[{i+1}/{args.count}] saved {sample_id}",flush=True)
