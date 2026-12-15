@@ -34,7 +34,7 @@ def main():
  byte_out,out_counts,byte_bias=aggregate(outw,outb)
  out_centered=byte_out-byte_out.mean(0,keepdim=True)
  _,_,out_vh=torch.linalg.svd(out_centered,full_matrices=False)
- out_basis=torch.zeros(outw.shape[1],416); k=min(256,out_vh.shape[0],416); out_basis[:,:k]=out_vh[:k].T
+ out_basis=torch.zeros(outw.shape[1],432); k=min(256,out_vh.shape[0],432); out_basis[:,:k]=out_vh[:k].T
  byte_output=out_centered@out_basis
  result={"byte_embedding":byte_embedding.contiguous(),"byte_output":byte_output.contiguous(),"byte_output_bias":byte_bias.contiguous(),"byte_counts":counts,"output_byte_counts":out_counts,"source_model":a.model}
  path=Path(a.output); path.parent.mkdir(parents=True,exist_ok=True); torch.save(result,path)
