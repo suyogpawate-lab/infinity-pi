@@ -46,6 +46,8 @@ jobs:
           cache-dependency-path: pi_full/v3/requirements.txt
 
       - name: Validate Gemini access and select an available model
+        id: gemini_preflight
+        continue-on-error: true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
@@ -128,6 +130,10 @@ jobs:
           print("Gemini API authentication and generation: OK")
           print("Teacher model selected: " + model)
           PY
+
+      - name: Record Gemini preflight failure for offline fallback
+        if: steps.gemini_preflight.outcome == 'failure'
+        run: echo "Gemini preflight failed; offline teacher fallback will be used."
 
       - name: Install training dependencies
         run: python -m pip install --upgrade pip && python -m pip install -r pi_full/v3/requirements.txt
