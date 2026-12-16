@@ -28,8 +28,6 @@ def main():
  with out.open("a" if a.resume else "w",encoding="utf-8") as f:
   for domain,prompt in build_prompts(a.limit):
    if prompt in done: continue
-   # apply_chat_template(return_dict=True) returns a BatchEncoding;
-   # extract its tensor before passing it to generate(input_ids=...).
    encoded=tok.apply_chat_template(
     [{"role":"user","content":prompt}],
     tokenize=True,add_generation_prompt=True,
@@ -42,7 +40,8 @@ def main():
      repetition_penalty=1.08,pad_token_id=tok.eos_token_id)
    answer=tok.decode(seq[0,ids.shape[-1]:],skip_special_tokens=True).strip()
    if not answer: continue
-   f.write(json.dumps({"domain":domain,"prompt":prompt,"answer":answer},ensure_ascii=False)+"\\n"); f.flush(); count+=1
+   f.write(json.dumps({"domain":domain,"prompt":prompt,"answer":answer},ensure_ascii=False)+"\n")
+   f.flush(); count+=1
    if count%20==0: print(f"teacher examples={count} elapsed_min={(time.time()-start)/60:.1f}",flush=True)
  print(f"Teacher dataset complete: {out}; new_examples={count}",flush=True)
 if __name__=="__main__": main()
