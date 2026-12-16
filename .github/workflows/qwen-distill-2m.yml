@@ -1,0 +1,65 @@
+name: Infinity-Pi Qwen weight conversion and training
+on:
+  push:
+    branches:
+      - qwen-distilled-2m
+    paths:
+      - "pi_full/distill/**"
+      - ".github/workflows/qwen-distill-2m.yml"
+  workflow_dispatch:
+jobs:
+  convert-and-train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      HF_HOME: /tmp/huggingface
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TOKENIZERS_PARALLELISM: "false"
+    steps:
+      - name: Checkout training branch
+        uses: actions/checkout@v4
+        with:
+          ref: qwen-distilled-2m
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install accelerate sentencepiece safetensors
+          pip install "transformers @ git+https://github.com/huggingface/transformers.git@main"
+      - name: Convert Qwen tensors into PI byte layers
+        working-directory: pi_full/distill
+        run: python qwen_weight_transfer.py
+      - name: Generate Qwen teacher demonstrations
+        working-directory: pi_full/distill
+        run: python teacher_generate.py --limit 600 --max-new-tokens 96
+      - name: Train native Infinity-Pi
+        working-directory: pi_full/distill
+        run: python student.py --epochs 3 --steps-per-epoch 300 --batch-size 8 --seq-len 192
+      - name: Verify checkpoint
+        working-directory: pi_full/distill
+        run: |
+          python - <<'PY'
+          import torch
+          from student import InfinityPiStudent
+          p = torch.load("artifacts/infinity_pi_2m.pt", map_location="cpu", weights_only=False)
+          m = InfinityPiStudent()
+          m.load_state_dict(p["state_dict"])
+          n = sum(x.numel() for x in m.parameters())
+          assert n == p["parameters"] and 1_800_000 <= n <= 2_000_000, n
+          assert p["teacher_required_at_runtime"] is False
+          print(f"Verified standalone Infinity-Pi: {n:,} parameters")
+          PY
+      - name: Upload model artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: infinity-pi-qwen-weight-converted-2m
+          path: |
+            pi_full/distill/artifacts/infinity_pi_2m.pt
+            pi_full/distill/artifacts/qwen_to_pi_bytes.pt
+            pi_full/distill/distill_data/teacher.jsonl
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,15 @@
+name: PI15 v3 pretrained Stage 2 (retired)
+on:
+  workflow_run:
+    workflows: ["PI15 v3 communication-first training (retired)"]
+    types: [completed]
+    branches: [main]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  retired:
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "The pretrained/SmolLM2 stage is retired. PI15 is trained from scratch by the native C workflow."

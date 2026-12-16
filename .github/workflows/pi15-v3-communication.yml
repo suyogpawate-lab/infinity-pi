@@ -1,0 +1,86 @@
+name: PI15 native from-scratch training
+run-name: PI15 native π-seeded RNN training
+on:
+  workflow_dispatch:
+    inputs:
+      epochs:
+        description: "Training epochs for the native PI15 model"
+        required: true
+        default: "3"
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - "pi_full/native/pi15_v2.c"
+      - ".github/scripts/pi15_chatgpt_dataset.py"
+      - ".github/scripts/pi15_curriculum_extra.py"
+      - ".github/scripts/pi15_teacher_fallback.py"
+      - ".github/workflows/pi15-v3-communication.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pi15-v3-communication-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  train:
+    name: Compile and train native PI15 from scratch
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      EPOCHS: ${{ inputs.epochs || '3' }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python for dataset generation
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generate ChatGPT-authored plain-text corpus
+        run: |
+          python .github/scripts/pi15_chatgpt_dataset.py \
+            --out pi_full/v3/data/pi15_from_scratch.txt
+          python - <<'PY'
+          from pathlib import Path
+          p = Path("pi_full/v3/data/pi15_from_scratch.txt")
+          lines = p.read_text(encoding="utf-8").splitlines()
+          assert len(lines) >= 300, f"Dataset too small: {len(lines)} lines"
+          assert all(line.startswith("User: ") and " | Assistant: " in line for line in lines)
+          print(f"Validated {len(lines)} user/assistant training lines ({p.stat().st_size:,} bytes).")
+          PY
+
+      - name: Compile the actual native PI15 architecture
+        run: |
+          cc -O2 -std=c11 -Wall -Wextra -Werror \
+            pi_full/native/pi15_v2.c -lm -o pi15_v2
+          ./pi15_v2 stats
+
+      - name: Initialize fresh π-seeded weights and train from scratch
+        run: |
+          set -euo pipefail
+          MODEL=pi15-from-scratch.bin
+          test ! -e "$MODEL"
+          ./pi15_v2 train pi_full/v3/data/pi15_from_scratch.txt "$EPOCHS" "$MODEL"
+          test -s "$MODEL"
+          sha256sum "$MODEL" | tee pi15-from-scratch.bin.sha256
+
+      - name: Verify checkpoint can be loaded and evaluated
+        run: |
+          ./pi15_v2 eval pi_full/v3/data/pi15_from_scratch.txt pi15-from-scratch.bin
+          printf 'Hello.\nExplain photosynthesis.\nWhat is an equation?\n' | \
+            ./pi15_v2 chat pi15-from-scratch.bin | head -c 1200 || true
+
+      - name: Upload native PI15 checkpoint and training corpus
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi15-native-from-scratch
+          path: |
+            pi15-from-scratch.bin
+            pi15-from-scratch.bin.sha256
+            pi_full/v3/data/pi15_from_scratch.txt
+          if-no-files-found: error
+          retention-days: 30
