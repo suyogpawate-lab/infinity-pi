@@ -24,21 +24,15 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check pyarrow
 
-      - name: Retrieve the existing three-epoch checkpoint (read-only)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Load the user's exact PI15 v2 continuation checkpoint (preserve original)
         run: |
           set -euo pipefail
-          mkdir -p /tmp/pi15-base
-          gh run download 49113433242 \
-            --repo "${GITHUB_REPOSITORY}" \
-            --name pi15-v2-3-epoch-trained \
-            --dir /tmp/pi15-base
-          BASE_MODEL="$(find /tmp/pi15-base -type f -name '*.bin' -print -quit)"
-          test -n "$BASE_MODEL"
-          test "$(wc -c < "$BASE_MODEL")" -ge 100000
+          BASE_MODEL=pi_full/native/pi15_v2_1gb_continued.bin
+          test -s "$BASE_MODEL"
+          test "$(wc -c < "$BASE_MODEL")" -eq 108756
           cp "$BASE_MODEL" /tmp/pi15_v2_base_preserved.bin
-          sha256sum /tmp/pi15_v2_base_preserved.bin
+          echo "Original repository checkpoint SHA256:"
+          sha256sum "$BASE_MODEL"
           echo "BASE_MODEL=/tmp/pi15_v2_base_preserved.bin" >> "$GITHUB_ENV"
 
       - name: Download FineWeb-Edu source shard
