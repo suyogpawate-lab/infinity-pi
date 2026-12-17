@@ -29,12 +29,14 @@ jobs:
           EOF
           ./pi15_v3 train smoke.txt 2 smoke.bin
           test -s smoke.bin
-      - name: Check checkpoint loading and token scores
+      - name: Check checkpoint loading, token scores, and evaluation
         run: |
+          ./pi15_v3 eval smoke.txt smoke.bin
           printf 'physics studies matter energy\n' | ./pi15_v3 chat smoke.bin > smoke-output.txt
           grep -q 'Next-token candidates' smoke-output.txt
           grep -q 'Causal attention' smoke-output.txt
           grep -q 'Top-1 confidence' smoke-output.txt
+          grep -q 'perplexity=' <(./pi15_v3 eval smoke.txt smoke.bin)
           cat smoke-output.txt
       - uses: actions/upload-artifact@v4
         with:
