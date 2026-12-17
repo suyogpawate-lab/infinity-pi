@@ -34,7 +34,7 @@ jobs:
           cp smoke.bin before-resume.bin
           ./pi15_v3 resume smoke.txt 1 smoke.bin
           test -s smoke.bin
-          cmp -s before-resume.bin smoke.bin && { echo "resume did not change checkpoint"; exit 1; } || true
+          if cmp -s before-resume.bin smoke.bin; then echo "resume did not change checkpoint"; exit 1; fi
       - name: Check checkpoint loading, token scores, and evaluation
         run: |
           ./pi15_v3 eval smoke.txt smoke.bin
