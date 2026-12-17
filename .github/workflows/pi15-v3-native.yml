@@ -4,6 +4,7 @@ on:
     branches: [pi15-v3-attention, pi15-kaggle-training]
     paths:
       - 'pi_full/native/pi15_v3.c'
+      - 'kaggle/**'
       - '.github/workflows/pi15-v3-native.yml'
   workflow_dispatch:
 jobs:
