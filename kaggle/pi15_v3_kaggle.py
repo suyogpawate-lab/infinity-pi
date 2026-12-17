@@ -22,8 +22,8 @@ def stream_texts(dataset, config, split, skip_docs=0, max_docs=0):
             seen += 1
             continue
         text = row.get("text", "")
-        if isinstance(text, str) and text.strip():
-            yield text
+        if not isinstance(text, str): text = ""
+        yield text
         seen += 1
         if max_docs and seen >= skip_docs + max_docs:
             break
