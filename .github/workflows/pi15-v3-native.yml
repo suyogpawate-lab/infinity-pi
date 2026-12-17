@@ -12,7 +12,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Compile native model
+      - name: Compile native model (strict warnings)
         run: cc -O2 -std=gnu11 -Wall -Wextra -Werror pi_full/native/pi15_v3.c -lm -o pi15_v3
       - name: Check CLI
         run: ./pi15_v3 stats
