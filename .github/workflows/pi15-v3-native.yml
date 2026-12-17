@@ -1,0 +1,42 @@
+name: PI15 v3 native attention build and smoke test
+on:
+  push:
+    branches: [pi15-v3-attention]
+    paths:
+      - 'pi_full/native/pi15_v3.c'
+      - '.github/workflows/pi15-v3-native.yml'
+  workflow_dispatch:
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile native model
+        run: cc -O2 -std=gnu11 -Wall -Wextra -Werror pi_full/native/pi15_v3.c -lm -o pi15_v3
+      - name: Check CLI
+        run: ./pi15_v3 stats
+      - name: Train a tiny original-model smoke corpus
+        run: |
+          cat > smoke.txt <<'EOF'
+          science explains the natural world
+          mathematics describes patterns and quantities
+          physics studies matter energy and motion
+          chemistry studies atoms molecules and reactions
+          programming uses logic to solve problems
+          attention assigns weights to earlier tokens
+          language models predict the next token
+          EOF
+          ./pi15_v3 train smoke.txt 2 smoke.bin
+          test -s smoke.bin
+      - name: Check checkpoint loading and token scores
+        run: |
+          printf 'physics studies matter energy\n' | ./pi15_v3 chat smoke.bin > smoke-output.txt
+          grep -q 'Next-token candidates' smoke-output.txt
+          grep -q 'Causal attention' smoke-output.txt
+          grep -q 'Top-1 confidence' smoke-output.txt
+          cat smoke-output.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pi15-v3-native-smoke-checkpoint
+          path: smoke.bin
