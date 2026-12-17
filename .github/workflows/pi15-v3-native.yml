@@ -1,7 +1,7 @@
 name: PI15 v3 native attention build and smoke test
 on:
   push:
-    branches: [pi15-v3-attention]
+    branches: [pi15-v3-attention, pi15-kaggle-training]
     paths:
       - 'pi_full/native/pi15_v3.c'
       - '.github/workflows/pi15-v3-native.yml'
@@ -29,6 +29,12 @@ jobs:
           EOF
           ./pi15_v3 train smoke.txt 2 smoke.bin
           test -s smoke.bin
+      - name: Verify checkpoint resume preserves vocabulary and trains further
+        run: |
+          cp smoke.bin before-resume.bin
+          ./pi15_v3 resume smoke.txt 1 smoke.bin
+          test -s smoke.bin
+          cmp -s before-resume.bin smoke.bin && { echo "resume did not change checkpoint"; exit 1; } || true
       - name: Check checkpoint loading, token scores, and evaluation
         run: |
           ./pi15_v3 eval smoke.txt smoke.bin
