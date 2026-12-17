@@ -86,20 +86,7 @@ def export_c(path, model, vocab):
     for i, word in enumerate(vocab):
         b = word.encode("utf-8")[:TOK-1]
         table[i*TOK:i*TOK+len(b)] = b
-    with open(path, "wb") as f:
-        f.write(b"PI15V3A\0")
-        f.write(struct.pack("<i", nv))
-        f.write(table)
-        for x in [model.emb.weight, model.q.weight, model.k.weight,
-                  model.v.weight, model.o.weight, model.head.weight[:nv],
-                  model.bias, model.head.bias[:nv]]:
-            f.write(f32(x) if x.ndim == 1 else f32(x))
-        # C checkpoint stores full V-sized output arrays, zero-padding unused rows.
-        if nv < V:
-            # Rewrite output matrices in full fixed-size layout.
-            pass
-    # The native C format always stores full-size U and bo arrays.
-    raw = bytearray(open(path, "rb").read())
+    # C checkpoint stores full V-sized output arrays, zero-padding unused rows.
     # Rebuild explicitly to keep the fixed binary layout exact.
     prefix = b"PI15V3A\0" + struct.pack("<i", nv) + bytes(table)
     U = np.zeros((V,D), dtype="<f4"); U[:nv] = model.head.weight[:nv].detach().cpu().numpy()
