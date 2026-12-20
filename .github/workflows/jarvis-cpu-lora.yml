@@ -1,0 +1,71 @@
+name: Experimental CPU LoRA training
+
+on:
+  workflow_dispatch:
+    inputs:
+      acknowledge_cpu_limits:
+        description: "Confirm this is a slow, experimental CPU-only run"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-qwen25-cpu-training
+  cancel-in-progress: false
+
+jobs:
+  train:
+    if: inputs.acknowledge_cpu_limits == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - name: Checkout Infinity-Pi
+        uses: actions/checkout@v4
+      - name: Checkout JARVIS source
+        uses: actions/checkout@v4
+        with:
+          repository: suyogpawate-lab/jarvis
+          ref: main
+          path: jarvis-source
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pi_full/jarvis_lora/requirements.txt
+      - name: Build dataset
+        run: |
+          python pi_full/jarvis_lora/pipeline.py build-data \
+            --jarvis-dir jarvis-source \
+            --output pi_full/jarvis_lora/data
+      - name: Install training dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r pi_full/jarvis_lora/requirements.txt
+      - name: Run conservative CPU LoRA training
+        env:
+          TOKENIZERS_PARALLELISM: "false"
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
+        run: |
+          python pi_full/jarvis_lora/pipeline.py train \
+            --data pi_full/jarvis_lora/data/train.jsonl \
+            --eval-data pi_full/jarvis_lora/data/validation.jsonl \
+            --output artifacts/jarvis-qwen25-0.5b-cpu-lora \
+            --epochs 1 --batch-size 1 --grad-accum 16 \
+            --max-length 256 --rank 8 --alpha 16 \
+            --force-cpu --cpu-threads 2
+      - name: Upload adapter and dataset manifest
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-qwen25-0.5b-cpu-lora-${{ github.run_id }}
+          path: |
+            artifacts/jarvis-qwen25-0.5b-cpu-lora/
+            pi_full/jarvis_lora/data/manifest.json
+          if-no-files-found: error
+          retention-days: 30
