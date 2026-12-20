@@ -30,7 +30,7 @@ The Jarvis checkout should be the intended source revision. Record its commit SH
 
 ## Train
 
-Use a CUDA GPU with at least 8 GB VRAM for a comfortable run; 4-bit QLoRA can reduce memory requirements when a compatible CUDA/bitsandbytes environment is available. A CPU-only Android Termux tablet is not a practical place to train a 0.5B model. Training is designed for Colab, a GPU workstation, or a GPU runner; inference can later be quantized for Termux.
+GitHub-hosted standard runners are CPU-only. This repository therefore includes an opt-in CPU training workflow for a small experiment, but it may be very slow or run out of memory/time. The workflow uses one epoch, batch size 1, and a short sequence length. It is not a substitute for a proper GPU run and a completed job does not by itself prove model quality. For serious training, a CUDA GPU with at least 8 GB VRAM is preferable; the user has explicitly chosen GitHub-hosted runners only, so no external or self-hosted GPU is configured.
 
 ```bash
 python -m pip install -r pi_full/jarvis_lora/requirements.txt
@@ -40,6 +40,12 @@ python pi_full/jarvis_lora/pipeline.py train \
   --output pi_full/jarvis_lora/artifacts/jarvis-qwen25-0.5b-lora \
   --epochs 3 --batch-size 2 --grad-accum 8 --max-length 1024
 ```
+
+## GitHub Actions
+
+- `.github/workflows/jarvis-dataset.yml` builds and validates the dataset on GitHub-hosted runners when the LoRA branch changes or when manually dispatched. It uploads a 14-day dataset artifact.
+- `.github/workflows/jarvis-cpu-lora.yml` is manual-only and requires the CPU-limit acknowledgement input. It rebuilds the dataset, attempts a conservative CPU LoRA run, and uploads the adapter artifact for 30 days.
+- Neither workflow needs a GPU secret or external runner. The JARVIS source is checked out read-only from its public `main` branch; credentials and user runtime data are not copied into the corpus.
 
 Set `HF_TOKEN` only if the model host requires authentication. Do not put tokens in the repository.
 
