@@ -1,0 +1,69 @@
+name: Build JARVIS training dataset
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, jarvis-qwen25-lora]
+    paths:
+      - "pi_full/jarvis_lora/**"
+      - ".github/workflows/jarvis-dataset.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-dataset-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Infinity-Pi
+        uses: actions/checkout@v4
+      - name: Checkout JARVIS source
+        uses: actions/checkout@v4
+        with:
+          repository: suyogpawate-lab/jarvis
+          ref: main
+          path: jarvis-source
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build source-grounded dataset
+        run: |
+          python pi_full/jarvis_lora/pipeline.py build-data \
+            --jarvis-dir jarvis-source \
+            --output pi_full/jarvis_lora/data
+      - name: Validate dataset and privacy filters
+        run: |
+          python - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path("pi_full/jarvis_lora/data")
+          for name in ("train.jsonl", "validation.jsonl"):
+              p = root / name
+              assert p.is_file() and p.stat().st_size > 0, f"Missing/empty {name}"
+              rows = [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+              assert rows, f"No records in {name}"
+              for row in rows:
+                  assert isinstance(row.get("messages"), list) and len(row["messages"]) >= 3
+                  assert row.get("source") and row.get("kind")
+                  assert all(m.get("role") in {"system", "user", "assistant"} for m in row["messages"])
+                  blob = json.dumps(row).lower()
+                  for forbidden in (".env", "whatsapp_auth", "session_data", "private_key"):
+                      assert forbidden not in blob, f"Sensitive marker found in {name}: {forbidden}"
+              print(f"{name}: {len(rows)} records")
+          manifest = json.loads((root / "manifest.json").read_text())
+          assert manifest["examples"] >= 20
+          print("Manifest:", json.dumps(manifest, indent=2))
+          PY
+      - name: Upload dataset artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-qwen25-dataset-${{ github.run_id }}
+          path: pi_full/jarvis_lora/data/
+          if-no-files-found: error
+          retention-days: 14
