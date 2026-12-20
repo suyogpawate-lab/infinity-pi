@@ -204,15 +204,23 @@ def train(args):
     from transformers import AutoModelForCausalLM, AutoTokenizer
     from trl import SFTConfig, SFTTrainer
 
-    if not torch.cuda.is_available():
-        raise SystemExit("CUDA GPU not detected. Run training on a GPU host; Android Termux is inference-only for this model.")
+    # GitHub-hosted standard runners are CPU-only. CPU mode is intentionally
+    # conservative and suitable only for small experimental runs.
+    use_cuda = torch.cuda.is_available() and not args.force_cpu
+    if args.cpu_threads > 0 and not use_cuda:
+        torch.set_num_threads(args.cpu_threads)
     tok = AutoTokenizer.from_pretrained(MODEL_ID, use_fast=True)
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        MODEL_ID, torch_dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16,
-        device_map="auto"
-    )
+    if use_cuda:
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        model = AutoModelForCausalLM.from_pretrained(
+            MODEL_ID, torch_dtype=dtype, device_map="auto"
+        )
+    else:
+        model = AutoModelForCausalLM.from_pretrained(
+            MODEL_ID, torch_dtype=torch.float32, low_cpu_mem_usage=True
+        )
     data = load_dataset("json", data_files={"train": args.data, "validation": args.eval_data})
     def render(batch):
         texts = [tok.apply_chat_template(m, tokenize=False, add_generation_prompt=False) for m in batch["messages"]]
@@ -229,8 +237,10 @@ def train(args):
         logging_steps=10, eval_strategy="epoch", save_strategy="epoch",
         load_best_model_at_end=True, metric_for_best_model="eval_loss",
         greater_is_better=False, max_length=args.max_length, packing=False,
-        dataset_text_field="text", bf16=torch.cuda.is_bf16_supported(),
-        fp16=not torch.cuda.is_bf16_supported(), report_to="none",
+        dataset_text_field="text",
+        bf16=bool(use_cuda and torch.cuda.is_bf16_supported()),
+        fp16=bool(use_cuda and not torch.cuda.is_bf16_supported()),
+        use_cpu=not use_cuda, report_to="none",
         gradient_checkpointing=True, save_total_limit=2
     )
     trainer = SFTTrainer(model=model, args=cfg, train_dataset=data["train"],
@@ -253,6 +263,10 @@ def main():
     t.add_argument("--batch-size", type=int, default=2); t.add_argument("--grad-accum", type=int, default=8)
     t.add_argument("--max-length", type=int, default=1024); t.add_argument("--rank", type=int, default=16)
     t.add_argument("--alpha", type=int, default=32); t.add_argument("--lr", type=float, default=1e-4)
+    t.add_argument("--force-cpu", action="store_true",
+                   help="Force CPU training even if CUDA is available.")
+    t.add_argument("--cpu-threads", type=int, default=2,
+                   help="CPU thread count for CPU-only training; 0 leaves the PyTorch default.")
     args = p.parse_args()
     if args.command == "build-data": build_data(args.jarvis_dir.resolve(), args.output.resolve())
     else: train(args)
