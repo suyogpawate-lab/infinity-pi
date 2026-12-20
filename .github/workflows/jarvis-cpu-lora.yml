@@ -1,6 +1,8 @@
 name: Experimental CPU LoRA training
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       acknowledge_cpu_limits:
@@ -18,7 +20,7 @@ concurrency:
 
 jobs:
   train:
-    if: inputs.acknowledge_cpu_limits == true
+    if: github.event_name == 'push' || inputs.acknowledge_cpu_limits == true
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:
