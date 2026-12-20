@@ -3,7 +3,7 @@ name: Build JARVIS training dataset
 on:
   workflow_dispatch:
   push:
-    branches: [jarvis-qwen25-lora]
+    branches: [main, jarvis-qwen25-lora]
     paths:
       - "pi_full/jarvis_lora/**"
       - ".github/workflows/jarvis-dataset.yml"
