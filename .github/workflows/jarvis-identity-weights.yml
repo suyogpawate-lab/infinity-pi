@@ -1,6 +1,10 @@
 name: Build merged JARVIS identity weights (CPU)
 
 on:
+  pull_request:
+    paths:
+      - 'pi_full/jarvis_lora/**'
+      - '.github/workflows/jarvis-identity-weights.yml'
   workflow_dispatch:
     inputs:
       acknowledge_cpu_limits:
@@ -17,6 +21,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  syntax:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile training scripts
+        run: |
+          python -m py_compile pi_full/jarvis_lora/pipeline.py
+          python -m py_compile pi_full/jarvis_lora/full_weights.py
+          python -m py_compile pi_full/jarvis_lora/rlhf.py
   train-and-merge:
     if: inputs.acknowledge_cpu_limits == true
     runs-on: ubuntu-latest
