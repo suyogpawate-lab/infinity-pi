@@ -5,6 +5,11 @@ on:
     paths:
       - 'pi_full/jarvis_lora/**'
       - '.github/workflows/jarvis-identity-weights.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'pi_full/jarvis_lora/**'
+      - '.github/workflows/jarvis-identity-weights.yml'
   workflow_dispatch:
     inputs:
       acknowledge_cpu_limits:
@@ -35,7 +40,7 @@ jobs:
           python -m py_compile pi_full/jarvis_lora/full_weights.py
           python -m py_compile pi_full/jarvis_lora/rlhf.py
   train-and-merge:
-    if: inputs.acknowledge_cpu_limits == true
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.acknowledge_cpu_limits == true)
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
