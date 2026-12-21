@@ -1,0 +1,104 @@
+name: Build merged JARVIS identity weights (CPU)
+
+on:
+  workflow_dispatch:
+    inputs:
+      acknowledge_cpu_limits:
+        description: "Confirm a long CPU-only LoRA run and full-weight merge"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jarvis-identity-weights
+  cancel-in-progress: false
+
+jobs:
+  train-and-merge:
+    if: inputs.acknowledge_cpu_limits == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout JARVIS source
+        uses: actions/checkout@v4
+        with:
+          repository: suyogpawate-lab/jarvis
+          ref: main
+          path: jarvis-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pi_full/jarvis_lora/requirements.txt
+      - name: Build source-grounded JARVIS corpus
+        run: |
+          python pi_full/jarvis_lora/pipeline.py build-data --jarvis-dir jarvis-source --output work/data
+      - name: Add curated identity examples to training split only
+        run: |
+          mkdir -p work/data
+          cat work/data/train.jsonl pi_full/jarvis_lora/jarvis_identity.jsonl > work/data/train-with-identity.jsonl
+          cp work/data/validation.jsonl work/data/validation-with-identity.jsonl
+          python - <<'PY'
+          from pathlib import Path
+          train=Path("work/data/train-with-identity.jsonl")
+          valid=Path("work/data/validation-with-identity.jsonl")
+          assert train.stat().st_size and valid.stat().st_size
+          assert sum(1 for _ in train.open()) >= 25
+          print("Training and validation datasets are present.")
+          PY
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r pi_full/jarvis_lora/requirements.txt
+      - name: Train JARVIS behavior adapter on CPU
+        env:
+          TOKENIZERS_PARALLELISM: "false"
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
+        run: |
+          python pi_full/jarvis_lora/pipeline.py train \
+            --data work/data/train-with-identity.jsonl \
+            --eval-data work/data/validation-with-identity.jsonl \
+            --output artifacts/jarvis-identity-adapter \
+            --epochs 1 --batch-size 1 --grad-accum 16 \
+            --max-length 256 --rank 8 --alpha 16 \
+            --force-cpu --cpu-threads 2
+      - name: Merge learned identity into full raw weights
+        env:
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
+        run: |
+          python pi_full/jarvis_lora/full_weights.py merge \
+            --base Qwen/Qwen2.5-0.5B-Instruct \
+            --adapter artifacts/jarvis-identity-adapter \
+            --output artifacts/jarvis-qwen25-0.5b-identity-merged
+      - name: Verify full-weight artifact structure
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("artifacts/jarvis-qwen25-0.5b-identity-merged")
+          cfg=json.loads((p/"config.json").read_text())
+          manifest=json.loads((p/"JARVIS_MODEL_MANIFEST.json").read_text())
+          weights=list(p.glob("*.safetensors"))+list(p.glob("*.bin"))
+          assert weights, "No model weight files found"
+          assert manifest.get("weights_are_full") is True
+          print("Merged full-weight checkpoint verified.")
+          print("Model architecture:",cfg.get("model_type"))
+          print("Weight files:",[x.name for x in weights])
+          PY
+      - name: Upload merged model and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-qwen25-0.5b-identity-merged-\${{ github.run_id }}
+          path: |
+            artifacts/jarvis-qwen25-0.5b-identity-merged/
+            artifacts/jarvis-identity-adapter/
+            work/data/manifest.json
+          if-no-files-found: error
+          retention-days: 30
