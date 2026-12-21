@@ -112,7 +112,7 @@ jobs:
       - name: Upload merged model and provenance
         uses: actions/upload-artifact@v4
         with:
-          name: jarvis-qwen25-0.5b-identity-merged-\${{ github.run_id }}
+          name: jarvis-qwen25-0.5b-identity-merged-${{ github.run_id }}
           path: |
             artifacts/jarvis-qwen25-0.5b-identity-merged/
             artifacts/jarvis-identity-adapter/
