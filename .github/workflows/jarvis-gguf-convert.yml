@@ -1,0 +1,117 @@
+name: Convert merged JARVIS weights to GGUF Q4_K_M
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/jarvis-gguf-convert.yml'
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Existing Actions run containing the merged JARVIS checkpoint'
+        required: true
+        type: string
+        default: '50843645283'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: jarvis-gguf-convert
+  cancel-in-progress: false
+
+jobs:
+  convert-and-quantize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      SOURCE_RUN_ID: ${{ inputs.source_run_id || '50843645283' }}
+    steps:
+      - name: Checkout Infinity-Pi
+        uses: actions/checkout@v4
+
+      - name: Download the already-built merged checkpoint
+        uses: actions/download-artifact@v4
+        with:
+          name: jarvis-qwen25-0.5b-identity-merged-${{ inputs.source_run_id || '50843645283' }}
+          repository: suyogpawate-lab/infinity-pi
+          run-id: ${{ inputs.source_run_id || '50843645283' }}
+          github-token: ${{ github.token }}
+          path: source-artifact
+
+      - name: Verify source checkpoint
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          MODEL_DIR="source-artifact/artifacts/jarvis-qwen25-0.5b-identity-merged"
+          test -s "$MODEL_DIR/config.json"
+          test -s "$MODEL_DIR/model.safetensors"
+          test -s "$MODEL_DIR/JARVIS_MODEL_MANIFEST.json"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path("source-artifact/artifacts/jarvis-qwen25-0.5b-identity-merged")
+          cfg = json.loads((p / "config.json").read_text())
+          manifest = json.loads((p / "JARVIS_MODEL_MANIFEST.json").read_text())
+          assert cfg.get("model_type") == "qwen2", cfg.get("model_type")
+          assert manifest.get("weights_are_full") is True
+          print("Verified merged Qwen2 checkpoint:", p)
+          print("dtype:", cfg.get("dtype"))
+          print("base:", manifest.get("base_model"))
+          PY
+          echo "model_dir=$MODEL_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Python for GGUF conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Get llama.cpp converter and quantizer
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/llama.cpp.git
+          python -m pip install --upgrade pip
+          python -m pip install -r llama.cpp/requirements/requirements-convert_hf_to_gguf.txt
+          cmake -S llama.cpp -B llama.cpp/build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_NATIVE=OFF \
+            -DGGML_CUDA=OFF
+          cmake --build llama.cpp/build --config Release -j 4 \
+            --target llama-quantize llama-cli
+
+      - name: Convert Hugging Face checkpoint to FP16 GGUF
+        env:
+          MODEL_DIR: ${{ steps.source.outputs.model_dir }}
+        run: |
+          python llama.cpp/convert_hf_to_gguf.py "$MODEL_DIR" \
+            --outfile jarvis-f16.gguf \
+            --outtype f16
+
+      - name: Quantize to Q4_K_M
+        run: |
+          llama.cpp/build/bin/llama-quantize \
+            jarvis-f16.gguf \
+            jarvis-qwen25-0.5b-identity-q4_k_m.gguf \
+            Q4_K_M
+          rm -f jarvis-f16.gguf
+          test -s jarvis-qwen25-0.5b-identity-q4_k_m.gguf
+          ls -lh jarvis-qwen25-0.5b-identity-q4_k_m.gguf
+
+      - name: Smoke-test quantized model
+        run: |
+          llama.cpp/build/bin/llama-cli \
+            --model jarvis-qwen25-0.5b-identity-q4_k_m.gguf \
+            --prompt "You are JARVIS. Briefly introduce yourself." \
+            --n-predict 40 \
+            --ctx-size 512 \
+            --temp 0 \
+            --no-display-prompt
+
+      - name: Upload quantized JARVIS model
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-qwen25-0.5b-identity-q4_k_m-${{ github.run_id }}
+          path: jarvis-qwen25-0.5b-identity-q4_k_m.gguf
+          if-no-files-found: error
+          retention-days: 30
