@@ -50,8 +50,8 @@ def main():
             if isinstance(prefix,dict): prefix=prefix["input_ids"]
             if isinstance(full,dict): full=full["input_ids"]
             if len(full)>args.max_length:
-                full=full[-args.max_length:]
-                prefix=prefix[-args.max_length:] if len(prefix)>args.max_length else prefix
+                # Right-truncate so the prompt prefix remains aligned with the full sequence.
+                full=full[:args.max_length]
             labels=[-100]*min(len(prefix),len(full))+full[min(len(prefix),len(full)):]
             if not any(x!=-100 for x in labels): continue
             ids_out.append(full); masks_out.append([1]*len(full)); labels_out.append(labels)
