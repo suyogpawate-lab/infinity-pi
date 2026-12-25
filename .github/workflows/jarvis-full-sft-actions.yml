@@ -1,0 +1,139 @@
+name: JARVIS full-parameter SFT (GitHub Actions CPU batches)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [jarvis-full-sft-colab, main]
+    paths:
+      - 'pi_full/jarvis_lora/full_sft.py'
+      - 'pi_full/jarvis_lora/jarvis_capabilities.jsonl'
+      - '.github/workflows/jarvis-full-sft-actions.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: jarvis-full-parameter-sft
+  cancel-in-progress: false
+
+jobs:
+  full-parameter-training:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      TOKENIZERS_PARALLELISM: "false"
+      OMP_NUM_THREADS: "2"
+      MKL_NUM_THREADS: "2"
+      HF_HOME: ${{ runner.temp }}/hf-cache
+    steps:
+      - name: Checkout Infinity-Pi training code
+        uses: actions/checkout@v4
+
+      - name: Download the existing merged checkpoint from its successful Actions run
+        uses: actions/download-artifact@v4
+        with:
+          name: jarvis-qwen25-0.5b-identity-merged-50843645283
+          repository: suyogpawate-lab/infinity-pi
+          run-id: 50843645283
+          github-token: ${{ github.token }}
+          path: source-artifact
+
+      - name: Verify source checkpoint
+        run: |
+          set -euo pipefail
+          MODEL_DIR="source-artifact/artifacts/jarvis-qwen25-0.5b-identity-merged"
+          test -s "$MODEL_DIR/config.json"
+          test -s "$MODEL_DIR/model.safetensors"
+          test -s "$MODEL_DIR/tokenizer_config.json"
+          echo "MODEL_DIR=$MODEL_DIR" >> "$GITHUB_ENV"
+          du -sh "$MODEL_DIR"
+
+      - name: Checkout current JARVIS source for grounded training examples
+        uses: actions/checkout@v4
+        with:
+          repository: suyogpawate-lab/jarvis
+          ref: main
+          path: jarvis-source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU PyTorch and training dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          grep -v '^torch' pi_full/jarvis_lora/requirements.txt > /tmp/requirements-no-torch.txt
+          python -m pip install -r /tmp/requirements-no-torch.txt
+
+      - name: Build source-grounded corpus
+        run: |
+          python pi_full/jarvis_lora/pipeline.py build-data --jarvis-dir jarvis-source --output work/data
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=[json.loads(x) for x in Path("pi_full/jarvis_lora/jarvis_capabilities.jsonl").read_text().splitlines() if x.strip()]
+          train=[json.dumps(x,ensure_ascii=False) for i,x in enumerate(rows) if i%5 != 0]
+          valid=[json.dumps(x,ensure_ascii=False) for i,x in enumerate(rows) if i%5 == 0]
+          with Path("work/data/train.jsonl").open("a") as f:
+              f.write("\n".join(train)+"\n")
+          with Path("work/data/validation.jsonl").open("a") as f:
+              f.write("\n".join(valid)+"\n")
+          ntrain=sum(1 for _ in Path("work/data/train.jsonl").open())
+          nvalid=sum(1 for _ in Path("work/data/validation.jsonl").open())
+          assert ntrain >= 50 and nvalid >= 5, (ntrain,nvalid)
+          print(json.dumps({"train_examples":ntrain,"validation_examples":nvalid},indent=2))
+          PY
+
+      - name: Verify all parameters will be trained
+        run: |
+          python - <<'PY'
+          import torch, os
+          from transformers import AutoModelForCausalLM
+          m=AutoModelForCausalLM.from_pretrained(
+              os.environ["MODEL_DIR"], torch_dtype=torch.float32,
+              low_cpu_mem_usage=True
+          )
+          total=sum(p.numel() for p in m.parameters())
+          trainable=sum(p.numel() for p in m.parameters() if p.requires_grad)
+          print({"trainable":trainable,"total":total})
+          assert trainable == total
+          del m
+
+      - name: Run full-parameter SFT in micro-batches
+        run: |
+          python pi_full/jarvis_lora/full_sft.py \
+            --model "$MODEL_DIR" \
+            --train work/data/train.jsonl \
+            --validation work/data/validation.jsonl \
+            --output artifacts/jarvis-full-sft \
+            --epochs 1 \
+            --batch-size 1 \
+            --grad-accum 16 \
+            --max-length 256 \
+            --lr 1e-6 \
+            --cpu-threads 2
+
+      - name: Verify trained checkpoint and full-SFT manifest
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("artifacts/jarvis-full-sft")
+          m=json.loads((p/"JARVIS_FULL_SFT_MANIFEST.json").read_text())
+          assert m["all_model_parameters_trainable"] is True
+          assert m["trainable_parameters"] == m["total_parameters"]
+          assert list(p.glob("*.safetensors")) or list(p.glob("*.bin"))
+          print(json.dumps(m,indent=2))
+          PY
+
+      - name: Upload separately trained checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-qwen25-0.5b-full-sft-cpu-${{ github.run_id }}
+          path: artifacts/jarvis-full-sft/
+          if-no-files-found: error
+          retention-days: 30
