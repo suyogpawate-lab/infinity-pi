@@ -92,8 +92,9 @@ jobs:
           python - <<'PY'
           import torch
           from transformers import AutoModelForCausalLM
+          import os
           m=AutoModelForCausalLM.from_pretrained(
-              "$MODEL_DIR", torch_dtype=torch.float32,
+              os.environ["MODEL_DIR"], torch_dtype=torch.float32,
               low_cpu_mem_usage=True
           )
           total=sum(p.numel() for p in m.parameters())
