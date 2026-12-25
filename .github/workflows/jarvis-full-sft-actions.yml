@@ -25,7 +25,7 @@ jobs:
       TOKENIZERS_PARALLELISM: "false"
       OMP_NUM_THREADS: "2"
       MKL_NUM_THREADS: "2"
-      HF_HOME: ${{ runner.temp }}/hf-cache
+      HF_HOME: /tmp/hf-cache
     steps:
       - name: Checkout Infinity-Pi training code
         uses: actions/checkout@v4
