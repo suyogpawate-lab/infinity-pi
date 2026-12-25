@@ -102,6 +102,7 @@ jobs:
           print({"trainable":trainable,"total":total})
           assert trainable == total
           del m
+          PY
 
       - name: Run full-parameter SFT in micro-batches
         run: |
