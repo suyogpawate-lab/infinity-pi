@@ -1,8 +1,9 @@
 name: JARVIS full-parameter SFT (GitHub Actions CPU batches)
 
 on:
+  workflow_dispatch:
   push:
-    branches: [jarvis-full-sft-colab]
+    branches: [jarvis-full-sft-colab, main]
     paths:
       - 'pi_full/jarvis_lora/full_sft.py'
       - 'pi_full/jarvis_lora/jarvis_capabilities.jsonl'
@@ -90,9 +91,8 @@ jobs:
       - name: Verify all parameters will be trained
         run: |
           python - <<'PY'
-          import torch
+          import torch, os
           from transformers import AutoModelForCausalLM
-          import os
           m=AutoModelForCausalLM.from_pretrained(
               os.environ["MODEL_DIR"], torch_dtype=torch.float32,
               low_cpu_mem_usage=True
@@ -102,7 +102,6 @@ jobs:
           print({"trainable":trainable,"total":total})
           assert trainable == total
           del m
-          PY
 
       - name: Run full-parameter SFT in micro-batches
         run: |
