@@ -19,17 +19,20 @@ def main():
     p.add_argument("--grad-accum",type=int,default=16)
     p.add_argument("--max-length",type=int,default=768)
     p.add_argument("--lr",type=float,default=1e-6)
+    p.add_argument("--cpu-threads",type=int,default=2)
     p.add_argument("--warmup-ratio",type=float,default=0.05)
     p.add_argument("--save-steps",type=int,default=100)
     args=p.parse_args()
 
-    if not torch.cuda.is_available():
-        raise SystemExit("CUDA GPU required. No CPU fallback for this full-parameter run.")
+    # GitHub-hosted standard runners are CPU-only. Keep every parameter trainable;
+    # use FP32 on CPU rather than silently changing this into LoRA or quantized training.
+    use_cuda = torch.cuda.is_available()
+    torch.set_num_threads(max(1, args.cpu_threads))
     if not Path(args.model).exists():
         raise SystemExit(f"Model path does not exist: {args.model}")
     tok=AutoTokenizer.from_pretrained(args.model, trust_remote_code=False)
     if tok.pad_token is None: tok.pad_token=tok.eos_token
-    dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    dtype=(torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16) if use_cuda else torch.float32
     model=AutoModelForCausalLM.from_pretrained(
         args.model, torch_dtype=dtype, low_cpu_mem_usage=True
     )
